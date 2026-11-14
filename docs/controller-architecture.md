@@ -22,6 +22,11 @@ that adapter does not exist yet.
 
 ## Run the offline dry-run
 
+The separately invoked [synthetic local pilot](local-pilot-runbook.md) exercises
+fixed Planner, Worker and Reviewer fixtures in a disposable Git repository.
+It adds no provider or CAO execution path; its mock approval is not human
+authorization and its live readiness gate remains blocked.
+
 From the project root, using Python 3.13 and only the standard library:
 
 ```bash
