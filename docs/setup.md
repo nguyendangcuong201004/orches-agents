@@ -306,8 +306,111 @@ receives the four `cao-mcp-server` overrides; the Planner receives none.
 **No Codex model request was made.** All Codex checks used `debug models`,
 `debug prompt-input`, `mcp list`, and `sandbox`, none of which bill an inference
 request. One free-tier OpenCode probe was attempted separately to test the
-planned Worker model; it returned HTTP 429 and produced no output, so no model
+Worker model; it returned HTTP 429 and produced no output, so no model
 output was observed. See [model-routing.md](model-routing.md).
+
+### 2.5 TASK 04 Worker profile and OpenCode investigation
+
+**Created:** `profiles/worker.md`. Nothing was installed. No OpenCode inference
+request was made.
+
+**Profile contents.**
+
+```yaml
+name: worker
+role: developer
+provider: opencode_cli
+model: "opencode/deepseek-v4.1-flash-free#max"
+allowedTools: [fs_*, execute_bash]
+```
+
+No `mcpServers`, and no `@cao-mcp-server`. The reason is in
+[model-routing.md §4.3](model-routing.md#43-the-worker-gets-no-cao-orchestration-tools):
+CAO grants MCP tools per server, so that entry would also authorize `assign`,
+`handoff`, and the `workflow_*` dispatch tools.
+
+**`fs_*` rather than `fs_read` + `fs_write`.** CAO derives its valid tool
+vocabulary from `ROLE_TOOL_DEFAULTS`, which contains `fs_*` but not `fs_write`.
+Listing `fs_write` produces `[warn] allowedTools entry 'fs_write' is not in
+CAO's recognized vocabulary` even though it translates to the same permission
+set. `fs_*` validates cleanly and produces the identical translation.
+
+**Validation.**
+
+```bash
+bash scripts/cao-env.sh cao profile validate profiles/worker.md
+# ✓ profiles/worker.md: valid
+```
+
+**Launch-command inspection, no session.** Calling CAO's
+`OpenCodeCliProvider._build_launch_command` with the Worker profile yields:
+
+```text
+OPENCODE_CONFIG=~/.aws/opencode/opencode.json OPENCODE_CONFIG_DIR=~/.aws/opencode \
+OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MOUSE=1 \
+OPENCODE_DISABLE_TERMINAL_TITLE=1 OPENCODE_CLIENT=cao TERM=xterm-256color \
+opencode --agent worker --model 'opencode/deepseek-v4.1-flash-free#max'
+```
+
+`resolve_launch_model(None, profile)` returns the profile's `model` unchanged,
+so no fallback model exists anywhere in the chain. `shlex.join` quotes the model
+string; the shell strips the quotes, so `--model` receives the identifier with
+`#max` intact. CAO does not parse or rewrite it.
+
+**Permission translation, verified against the installed translator.** The
+resolved allowlist `["fs_*", "execute_bash"]` becomes:
+
+| allowed | denied |
+| --- | --- |
+| `read`, `glob`, `grep`, `edit`, `write`, `bash`, `skill`, `todowrite` | `task`, `question`, `webfetch`, `websearch`, `codesearch` |
+
+**OpenCode configuration isolation: investigated, not achieved.** CAO 2.5.3 has
+no supported way to relocate `OPENCODE_CONFIG_DIR`. The examination:
+
+| Check | Result |
+| --- | --- |
+| Is it an env-overridable constant? | No. `constants.py` computes `Path.home() / ".aws" / "opencode"`. |
+| Does CAO inherit `OPENCODE_CONFIG_DIR` from the environment? | No. Exporting it and importing `cli_agent_orchestrator.constants` still reports `~/.aws/opencode`. CAO then *sets* the variable itself at launch. |
+| Does `CAO_HOME_DIR` move it? | No. |
+| Is there a `cao config` key? | No. `agents.dirs` has `kiro_cli`, `claude_code`, `codex`, `cao_installed`. |
+| Does upstream `main` fix it? | No. Same hardcoded constant. |
+| Is the target directory safe? | No. `~/.aws` is a 9p symlink; the mount lacks `metadata`, so modes are not stored. `~/.aws/credentials` reports `777`. |
+
+Because no documented mechanism exists, the install was **not** performed. The
+alternatives — a symlink under `~/.aws`, patching CAO, monkey-patching the
+provider, or exporting `HOME` for the server (which would also relocate
+`~/.codex`) — were all rejected as out of scope or unsafe.
+
+An additional finding: OpenCode reads credentials from its **data** directory
+(`~/.local/share/opencode/auth.json`, mode `0600`), not from
+`OPENCODE_CONFIG_DIR`. Moving `OPENCODE_CONFIG_DIR` alone would not isolate
+credentials; `XDG_DATA_HOME` would have to move too.
+
+**OpenCode generation mismatch: investigated, not worked around.** The installed
+CLI is v2.3.0. Its root command rejects the flags CAO passes:
+
+```text
+$ opencode --agent worker
+ERROR: Unrecognized flag: --agent in command opencode
+$ opencode --model foo/bar
+ERROR: Unrecognized flag: --model in command opencode
+```
+
+Running CAO's exact command under a real TTY (`script`) fails identically. v2
+requires `opencode mini --standalone --agent … --model …`. CAO 2.5.3's provider
+hardcodes `["opencode"]` with no `mini`/`--standalone` handling, and its status
+detector expects v1's `ctrl+p commands` footer, whereas v2 renders
+`ctrl+p menu`. Upstream `main` has the v2 path; the published 2.5.3 and 2.5.4
+wheels do not.
+
+**TASK 04 changes were limited to:**
+
+- creating `profiles/worker.md`;
+- extending `scripts/doctor.sh` with Worker checks.
+
+No files were written outside the repository. `~/.aws/opencode` was not created,
+`~/.aws` was not modified, no CAO package file was touched, and no provider
+authentication was changed.
 
 ## 3. Start, stop, and access
 
@@ -432,7 +535,8 @@ CAO's data directory was relocated in TASK 03. The active home is:
 | `~/.local/state/orches-agents/cao/settings.json` | CAO settings, including the custom `planner` role. |
 | `~/.local/state/orches-agents/backups/` | Timestamped backups taken before TASK 03 edits. |
 | `~/.codex/<name>.config.toml` | Named Codex profile layers (`orches_supervisor`, `orches_planner`), mode `0600`. |
-| `~/.aws/opencode/` | **Deferred exception.** CAO-managed OpenCode configuration, created when an OpenCode profile is installed. The path is hardcoded in CAO 2.5.3 (`constants.OPENCODE_CONFIG_DIR`) and does **not** follow `CAO_HOME_DIR`. |
+| `~/.aws/opencode/` | **Deferred exception, still unresolved.** CAO-managed OpenCode configuration. The path is hardcoded in CAO 2.5.3 (`constants.OPENCODE_CONFIG_DIR`) with no environment override and does **not** follow `CAO_HOME_DIR`. On this host it is a 9p mount where POSIX modes are not stored. Not created; the Worker was not installed. |
+| `~/.local/share/opencode/` | Personal OpenCode data: `auth.json` (mode `0600`), the session database, and logs. **Shared with any CAO-managed OpenCode process**, which is a further reason the Worker was not installed. |
 
 `CAO_HOME_DIR` relocates the CAO data tree. All CAO processes must resolve the
 same value, so the project pins it in one place:
@@ -553,19 +657,34 @@ The orchestration MCP server is launched by Codex outside the sandbox. That is
 what allows the read-only Supervisor to delegate; do not "fix" a delegation
 failure by relaxing the sandbox.
 
-### OpenCode (Workers — planned, not configured)
+### OpenCode (Worker — profile written, not installed)
 
-- CAO support is experimental.
-- CAO supports OpenCode v1 and v2; v2 uses the Mini interface and requires
-  `--standalone` internally. The installed CLI is 2.3.0.
+- CAO support is experimental, and CAO 2.5.3's provider is **v1 only**. It
+  launches `opencode --agent <id> --model <m>`; OpenCode v2 requires
+  `opencode mini --standalone --agent <id> --model <m>`. The installed CLI is
+  **2.3.0 (v2)**, so this pair cannot work. Upstream CAO `main` added the v2
+  path; the published 2.5.3 and 2.5.4 releases did not.
+- CAO's published `docs/opencode-cli.md` documents the v2 support as if it
+  shipped. The installed wheel is the authority: `grep -c mini
+  providers/opencode_cli.py` returns `0`. The docs were ahead of the release.
+- `~/.opencode/bin/opencode2` is a shell wrapper that `exec`s `opencode`; it is
+  the same v2 binary, not a v1 launcher.
 - Permissions are written at `cao install` time. `cao launch --yolo` is a no-op
   for OpenCode; changing permissions requires reinstalling the profile.
+- `allowedTools` vocabulary comes from `ROLE_TOOL_DEFAULTS`: `fs_*` is valid,
+  the narrower `fs_write` is not recognized (and warns).
+- MCP grants are per **server**, not per tool. `@cao-mcp-server` also authorizes
+  `assign`, `handoff`, and the `workflow_*` tools. A Worker must not hold it.
 - A project-local `opencode.json` can override CAO's managed tool wiring.
   Avoid conflicting project configuration.
 - The first launch in a fresh CAO OpenCode config directory may install plugin
   dependencies and take several seconds.
-- CAO's OpenCode config directory is `~/.aws/opencode`, which does **not**
-  follow `CAO_HOME_DIR` and is not owner-only on this host.
+- CAO's OpenCode config directory is hardcoded to `~/.aws/opencode` with no
+  environment override. It does not follow `CAO_HOME_DIR`, and on this host it
+  is a 9p Windows mount where POSIX modes are not stored.
+- OpenCode has **no** filesystem sandbox comparable to Codex's
+  `sandbox_mode`. A Worker with `execute_bash` runs with the operator's full
+  filesystem and network access.
 
 ### Claude Code (not active)
 
@@ -601,15 +720,34 @@ isolated interpreter, the active tmux path, and the TASK 03 additions:
   `sandbox_mode = "read-only"` with `approval_policy = "never"`;
 - neither profile's `allowedTools` contains `*`.
 
+TASK 04 added Worker checks:
+
+- `profiles/worker.md` passes `cao profile validate`;
+- the Worker's `model` keeps the `-free` suffix **and** the `#max` variant —
+  either losing `-free` (paid fallback) or losing `#max` (silent variant drop) is
+  a FAIL;
+- the Worker's `allowedTools` contains no `*` and no `@cao-mcp-server` (which
+  would also grant `assign`/`handoff`/`workflow_*`);
+- the intentional non-install is a WARN, not a silent PASS;
+- `opencode --version` is reported, with a WARN for major version 2 because
+  CAO 2.5.3 cannot launch it;
+- the filesystem under `~/.aws` is reported, with a WARN when it is a 9p/drvfs
+  mount where owner-only modes are impossible.
+
+Each of the three new FAIL conditions was negative-tested by temporarily editing
+`profiles/worker.md` and confirming exit status `1`, then restoring the file.
+
 It reports the shadowed Ubuntu tmux without treating it as the active binary. It
 does not read auth state, environment variable values, or credential files, and
 it does not install or modify anything. It does not start the CAO server or
 launch an agent.
 
-The expected WARN is the system Python 3.10.12, which is deliberately unchanged.
-A missing `cao` or `cao-server`, a tmux below 3.3, a misconfigured CAO home, a
-missing or weakened Codex layer, a wildcard allowlist, or an incompatible CAO
-runtime is a FAIL.
+The expected WARNs are the system Python 3.10.12 (deliberately unchanged), the
+Worker's intentional non-install, the OpenCode v2 generation mismatch, and the
+9p filesystem under `~/.aws`. A missing `cao` or `cao-server`, a tmux below 3.3, a
+misconfigured CAO home, a missing or weakened Codex layer, a wildcard allowlist,
+a Worker model that lost its free tier or `max` variant, a Worker granted CAO
+orchestration tools, or an incompatible CAO runtime is a FAIL.
 
 The doctor validates configuration, not behavior. It cannot prove the sandbox is
 in force at runtime; use `codex --profile <name> sandbox -- <cmd>` for that. See
@@ -634,7 +772,9 @@ section 7.
 | `/health` works but `/` returns 404 | Packaged Web UI assets missing | Reinstall the pinned wheel and verify `web_ui/index.html` exists. |
 | Windows browser cannot reach localhost:9889 | WSL2 forwarding or server binding issue | Verify the listener is `127.0.0.1:9889`; test with Windows `curl.exe` before changing networking. |
 | OpenCode worker stays blank on first launch | Plugin dependencies are installing | Wait up to the provider initialization timeout; check the pane. |
-| OpenCode free model returns 429 | Free-tier usage limit reached | Report it; do not switch to a paid model without operator approval. |
+| `Unrecognized flag: --agent` / `--model` | CAO 2.5.3 launches v1 flags against an OpenCode v2 CLI | Do not add flags to work around it. The Worker is blocked; see [model-routing.md §5.2](model-routing.md#52-cao-253-cannot-launch-opencode-v2). |
+| `cao install --provider opencode_cli` writes to `~/.aws/opencode` | CAO 2.5.3 hardcodes the path; no override exists | Do not install until the isolation blocker is resolved. See [model-routing.md §5.1](model-routing.md#51-opencode-configuration-cannot-be-relocated-off-the-9p-mount). |
+| OpenCode free model returns 429 | Free-tier usage limit reached | Report it and stop the task; preserve state. Do not switch to a paid model or another account without operator approval. |
 | Agent cannot see a file outside its worktree | Worktree path differs from main checkout | Provide the worker's own worktree path, not the operator's path. |
 
 ## 10. Known limitations
@@ -651,20 +791,32 @@ section 7.
 - The active tmux is selected by `PATH`. Non-interactive contexts with a
   restricted `PATH` may still resolve `/usr/bin/tmux` 3.2a; the doctor detects
   this.
-- `~/.aws/opencode` still resolves to the Windows filesystem and is not
-  owner-only. `CAO_HOME_DIR` does not redirect provider-specific directories.
-  Treat that path as world-readable and do not store secrets there.
+- `~/.aws/opencode` resolves to the Windows filesystem, is not owner-only, and
+  is CAO's hardcoded OpenCode config root with no override. `CAO_HOME_DIR` does
+  not redirect provider-specific directories. Treat that path as world-readable
+  and do not store secrets there. This is why the Worker is not installed.
+- CAO 2.5.3 cannot launch OpenCode v2, and OpenCode 2.3.0 is v2. Until CAO is
+  upgraded past 2.5.4 or an OpenCode v1 CLI is supplied, no OpenCode agent can
+  run. See [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+- The Worker has **no OS-level sandbox**. `execute_bash` grants the operator's
+  full filesystem and network access. A Git worktree bounds write conflicts, not
+  access. See
+  [architecture.md §8.1](architecture.md#81-the-four-enforcement-layers-are-not-interchangeable).
+- OpenCode reads credentials from `~/.local/share/opencode/auth.json`, not from
+  CAO's config directory. Relocating `OPENCODE_CONFIG_DIR` alone would not
+  isolate credentials.
 - `scripts/cao-env.sh` resolves its own location with `${BASH_SOURCE[0]:-$0}`,
   so it can be sourced from Bash or zsh and also works as an executable
   wrapper. The `exec` path does not return to the caller's shell.
 - The CAO home contains local state created before this task's final
   configuration; nothing was migrated from the old `~/.aws` home, so any prior
   session history there is inaccessible to the pinned configuration.
-- Both agent profiles are validated and their launch commands were inspected,
+- Both Codex profiles are validated and their launch commands were inspected,
   but **no agent has executed a real turn**. Terminal readiness detection,
   model behavior, and reasoning-effort support are unverified. See
   [model-routing.md](model-routing.md).
-- No Worker or Reviewer profile exists yet.
+- The Worker profile exists and validates, but is not installed. No Reviewer
+  profile exists yet.
 
 ## 11. Security notes
 
@@ -680,3 +832,16 @@ section 7.
   owner-only on ext4; keep it that way.
 - Do not add `"*"` to any profile's `allowedTools`; it silently disables the
   Codex sandbox.
+- Do not add `@cao-mcp-server` to a Worker profile. CAO grants MCP tools per
+  server, so it also authorizes `assign`, `handoff`, and the `workflow_*`
+  dispatch tools — enough for a Worker to bypass the Supervisor's approval gate.
+- Do not treat agent instructions or a Git worktree as a filesystem boundary.
+  OpenCode has no sandbox; a Worker with `execute_bash` runs with the operator's
+  full access.
+- Do not install the Worker profile while `OPENCODE_CONFIG_DIR` is hardcoded to
+  a 9p mount. Doing so would place runtime state where no owner-only mode can be
+  enforced.
+- Never configure a fallback model for the Worker. A 429 or unavailable model
+  must stop the task, not degrade to a paid model.
+- OpenCode credentials live in `~/.local/share/opencode/auth.json`, not in
+  CAO's config directory. Do not copy, print, or relocate that file.

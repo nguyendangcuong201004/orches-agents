@@ -16,8 +16,9 @@ interfaces; it does not modify or reimplement its engine.
 The components below are the target design. Phase 02 installed the local CAO
 runtime (2.5.3) and a compatible tmux. TASK 03 added the first two agent
 profiles — Codex-based Supervisor and Planner — and moved CAO's data directory
-to an owner-only ext4 path. Worker, Reviewer, and workflow phases remain future
-work.
+to an owner-only ext4 path. TASK 04 added an OpenCode Worker profile but did not
+install it: two upstream limitations block a safe install (see §4.3). The
+Reviewer profile and workflow phases remain future work.
 
 ## 2. Verified CAO baseline
 
@@ -204,12 +205,21 @@ it is **not** part of the active architecture.
 
 ### 4.3 Workers
 
-**Provider:** OpenCode (`opencode_cli`), initially with DeepSeek models where
-the local OpenCode configuration exposes them.
+**Provider:** OpenCode (`opencode_cli`), model
+`opencode/deepseek-v4.1-flash-free#max` — the free tier at the `max` reasoning
+variant. The paid `opencode/deepseek-v4.1-flash` is a different model and is
+never a fallback.
 
-**Status:** not implemented. Planned for TASK 04. The intended model identifier
-is recorded in [model-routing.md](model-routing.md); it is a plan, not a
-configured value.
+**Status:** profile written and validated in TASK 04 (`profiles/worker.md`);
+**not installed**. Two upstream limitations block it; both are recorded in full
+in [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+
+1. CAO 2.5.3 hardcodes the OpenCode config root to `~/.aws/opencode` with no
+   override, and that path is a 9p Windows mount where POSIX modes are not
+   stored — so OpenCode runtime state cannot be owner-only there.
+2. CAO 2.5.3 launches OpenCode v1 flags (`--agent`, `--model`), but the
+   installed OpenCode 2.3.0 is a v2 CLI whose root command rejects both and
+   requires `mini --standalone`.
 
 **Responsibilities:**
 
@@ -227,10 +237,26 @@ configured value.
 - The worker must not rely on uncommitted files: CAO's worktree teardown
   force-removes the working tree, and only committed branches are preserved.
 
-OpenCode support in CAO is **experimental**. OpenCode permissions are written
-at install time and `cao launch --yolo` does not widen them at runtime. A
-project-local `opencode.json` can override CAO's managed tool wiring, so the
-repository must not carry conflicting local OpenCode configuration.
+**Permission model.** OpenCode permissions are written at install time from the
+profile's `allowedTools`; `cao launch --yolo` does not widen them at runtime. The
+Worker grants `fs_*` and `execute_bash`, which yields `read`/`glob`/`grep`,
+`edit`/`write`, and `bash`. `task`, `question`, `webfetch`, `websearch`, and
+`codesearch` are hardcoded denials. A project-local `opencode.json` can override
+CAO's managed tool wiring, so the repository must not carry conflicting local
+OpenCode configuration.
+
+**No delegation, deliberately.** The Worker does not list `@cao-mcp-server`. CAO
+grants MCP tools per server, so that single entry would also authorize
+`assign`, `handoff`, `assign_elastic`, and the `workflow_*` dispatch tools,
+letting a Worker mint new terminals under another profile and bypass the
+Supervisor's approval gate. Worker reporting therefore relies on blocking
+`handoff` capturing the final response, not on a callback tool.
+
+**No sandbox.** OpenCode exposes no equivalent to Codex's `sandbox_mode`, and
+CAO adds none. A Worker with `execute_bash` is a fully-trusted local process: it
+can read any file the operator can read and reach the network. Worktree
+isolation prevents accidental overlap between Workers; it does not contain them.
+See §9 for how the enforcement layers differ.
 
 ### 4.4 Reviewer
 
@@ -382,6 +408,33 @@ No step may skip from review to merge automatically.
 Parallelism is allowed only when file scopes are disjoint. If two tasks touch
 the same file, serialize them or split the file responsibilities first.
 
+### 8.1 The four enforcement layers are not interchangeable
+
+Worker safety is often described as if a prompt or a worktree were a security
+boundary. They are not. The layers differ in who enforces them and how hard they
+are:
+
+| Layer | Enforced by | What it actually prevents | Strength |
+| --- | --- | --- | --- |
+| Agent instructions (`profiles/*.md` body) | The model, by convention | Nothing on its own. Shapes behavior when the model complies. | Soft |
+| OpenCode native permissions (`permission:` frontmatter) | OpenCode, fixed at `cao install` time | The 13 built-in tools: `read`, `write`, `edit`, `glob`, `grep`, `bash`, `task`, `question`, `webfetch`, `websearch`, `codesearch`, `skill`, `todowrite`. Allow/deny only; no patterns. | Hard, but coarse |
+| CAO delegation ceiling (`allowedTools`) | CAO's `cao-mcp-server` | `assign`, `handoff`, `assign_elastic`, `workflow_run`, `workflow_resume`, `workflow_start` — but only as an all-or-nothing server grant. | Hard |
+| Git worktree isolation | Git | Concurrent writers clobbering one tree. Nothing about file or network access outside the tree. | Structural, not security |
+| OS sandbox | — | **Nothing provides this for OpenCode.** Codex has `sandbox_mode`; OpenCode does not, and CAO adds no wrapper. | Absent |
+
+Consequences to state plainly:
+
+- With `execute_bash`, a Worker can run any command the operator's user can run.
+  `cat ~/.ssh/id_ed25519`, `curl` to an arbitrary host, and reads outside the
+  worktree are all permitted by the tool policy.
+- A worktree changes *which directory* the Worker starts in. It does not change
+  what the process may touch.
+- Prompt text saying "do not read credentials" is a behavioral instruction, not
+  a control. The only hard filesystem boundary available today is the Codex
+  `sandbox_mode` used by the Supervisor and Planner.
+- Therefore a Worker must be treated as a fully-trusted local process. Isolation
+  between Workers is for correctness and conflict avoidance, not containment.
+
 ## 9. Quality gates and bounded retries
 
 A gate is a command with an explicit working directory, timeout, and expected
@@ -434,21 +487,26 @@ capabilities, while provider details live in agent profiles and thin adapters.
 | --- | --- | --- |
 | Supervisor | Codex (`codex`) — implemented | `codexProfile: orches_supervisor` keeps `sandbox_mode = "read-only"` and `approval_policy = "never"`. Delegation uses `@cao-mcp-server`, which Codex launches outside the sandbox. Any `"*"` in `allowedTools` forces `--yolo` and discards the profile. |
 | Planner | Codex (`codex`) — implemented | `codexProfile: orches_planner`, same sandbox floor, and **no** `mcpServers`, so the Planner has no delegation tools at all. |
-| Worker | OpenCode (`opencode_cli`) — planned | Experimental CAO provider; permissions are install-time; MCP-level allowlist granularity is limited; no runtime `--yolo` widening. |
+| Worker | OpenCode (`opencode_cli`) — profile written, not installed | Experimental CAO provider; permissions are install-time; MCP grants are per server, so a Worker cannot hold `send_message` without also holding `assign`; no runtime `--yolo` widening; no filesystem sandbox. |
 | Reviewer | Codex (`codex`) — planned | Needs its own named `codexProfile`; must not reuse the Supervisor's layer, which grants orchestration tools. |
 | Planner (alternative) | Claude Code (`claude_code`) — not active | CAO offers hard tool enforcement and a `plan` permission mode. Documented as a future option only; it is not part of the current configuration. |
 
-DeepSeek is an initial Worker model preference, not an architectural
-dependency. The candidate identifier and its verification status are recorded in
+DeepSeek is the configured Worker model, not an architectural dependency. The
+identifier, its verification status, and the two install blockers are recorded in
 [model-routing.md](model-routing.md). Do not treat a catalog listing as proof
 that a model is usable.
 
 Provider-specific caveats that must remain visible:
 
-- **OpenCode:** first launch against a fresh CAO config directory may install
-  plugin dependencies and take longer than later launches. A project-local
-  `opencode.json` can override CAO's tool wiring. CAO's OpenCode delegation
-  path is experimental.
+- **OpenCode:** CAO 2.5.3 supports OpenCode **v1** only. It launches
+  `opencode --agent … --model …`; OpenCode v2 rejects both flags at the root
+  command and requires `mini --standalone`. The installed CLI is v2.3.0, so no
+  Worker can launch until CAO is upgraded past 2.5.4 or an OpenCode v1 CLI is
+  supplied. CAO also hardcodes the OpenCode config root to `~/.aws/opencode`
+  with no override; on this host that is a 9p mount that cannot hold POSIX
+  modes. First launch against a fresh CAO config directory may install plugin
+  dependencies and take longer than later launches. A project-local
+  `opencode.json` can override CAO's tool wiring.
 - **Codex:** `--yolo` makes sandbox configuration inert. Supervisor and Planner
   opt out through `codexProfile`; interactive approval modes are unsuitable for
   unattended CAO terminals. A profile layer at
@@ -491,13 +549,21 @@ Resolved in TASK 03:
 
 Still unresolved:
 
-- OpenCode model/provider configuration for DeepSeek, including how to fail
-  loudly when the free tier is rate-limited. `~/.aws/opencode` is CAO's
-  hardcoded config root and does not follow `CAO_HOME_DIR`.
+- **Whether to upgrade CAO or supply an OpenCode v1 CLI.** CAO 2.5.3 cannot
+  launch the installed OpenCode v2.3.0, and cannot relocate OpenCode's config
+  root off the 9p mount. Both block the Worker. Resolution needs an operator
+  decision; see
+  [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+- How the Worker should fail when the free tier is rate-limited without any
+  possibility of a paid fallback. The intended behavior is "stop and preserve
+  state", but it is untested because no Worker has run.
 - whether the supervisor uses CAO workflows, MCP calls, or a thin project
   script for task sequencing;
 - run-manifest format and storage location;
-- OS-level isolation for workers beyond Git worktrees;
+- OS-level isolation for workers beyond Git worktrees. None exists today: a
+  Worker with `execute_bash` has the operator's full filesystem and network
+  access. Options are a container, a bubblewrap/systemd sandbox, or a
+  Codex-based Worker with `sandbox_mode`;
 - cost/usage data sources per provider.
 
 Each decision must be recorded and verified before it becomes a dependency.

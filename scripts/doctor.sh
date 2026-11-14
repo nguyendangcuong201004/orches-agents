@@ -327,7 +327,7 @@ section "Agent profiles"
 # starts a provider. It runs against the repository copies so an uninstalled or
 # stale store copy is visible.
 if have cao; then
-  for profile in supervisor planner; do
+  for profile in supervisor planner worker; do
     PROFILE_FILE="$PROJECT_ROOT/profiles/$profile.md"
     if [ ! -f "$PROFILE_FILE" ]; then
       fail "profile $profile" "profiles/$profile.md is missing"
@@ -365,6 +365,10 @@ if have cao; then
 
     if [ -f "$ACTIVE_CAO_HOME/agent-store/$profile.md" ]; then
       pass "installed $profile" "$ACTIVE_CAO_HOME/agent-store/$profile.md"
+    elif [ "$profile" = "worker" ]; then
+      # Deliberate: installation is blocked until the OpenCode config-isolation
+      # and v2 launch-path blockers are resolved. See docs/model-routing.md §5.
+      warn "installed worker" "intentionally not installed; upstream blockers (see docs/model-routing.md)"
     else
       warn "installed $profile" "not installed; run 'bash scripts/cao-env.sh cao install ./profiles/$profile.md'"
     fi
@@ -396,7 +400,7 @@ if have cao; then
   # A "*" allowlist makes CAO ignore codexProfile and launch with --yolo.
   # Match only a list entry that is exactly '*', optionally quoted, so a
   # comment containing an asterisk does not trip the check.
-  for profile in supervisor planner; do
+  for profile in supervisor planner worker; do
     PROFILE_FILE="$PROJECT_ROOT/profiles/$profile.md"
     [ -f "$PROFILE_FILE" ] || continue
     if awk '/^allowedTools:/{f=1;next} /^[A-Za-z]/{f=0} f' "$PROFILE_FILE" |
@@ -406,6 +410,84 @@ if have cao; then
       pass "tool ceiling $profile" "no wildcard allowlist"
     fi
   done
+
+  # -------------------------------------------------------------------------
+  # Worker readiness.
+  # -------------------------------------------------------------------------
+  # The Worker is configured but deliberately NOT installed: two upstream
+  # blockers are recorded in docs/model-routing.md section 5. These checks are
+  # read-only and report the blockers rather than hiding them.
+  WORKER_FILE="$PROJECT_ROOT/profiles/worker.md"
+  if [ -f "$WORKER_FILE" ]; then
+    # Policy guard, not a configuration check. The Worker MUST stay on the free
+    # model at the `max` variant; a silent switch to a paid model or a dropped
+    # variant is exactly the failure this project forbids. A regression here is
+    # a FAIL.
+    WORKER_MODEL="$(awk '/^model:/{sub(/^model:[[:space:]]*/, ""); gsub(/["'\'']/, ""); print; exit}' "$WORKER_FILE")"
+    if [ -z "$WORKER_MODEL" ]; then
+      fail "worker model" "profiles/worker.md declares no model"
+    elif ! printf '%s' "$WORKER_MODEL" | grep -q -- '-free'; then
+      fail "worker model" "'$WORKER_MODEL' is not the free tier; paid fallback is forbidden"
+    elif ! printf '%s' "$WORKER_MODEL" | grep -q '#max$'; then
+      fail "worker model" "'$WORKER_MODEL' does not pin the max reasoning variant"
+    else
+      pass "worker model" "$WORKER_MODEL (free tier, max variant)"
+    fi
+
+    # Delegating from a Worker would bypass the Supervisor's approval gate.
+    # CAO 2.5.3 grants MCP tools per server, so @cao-mcp-server would also
+    # authorize assign/handoff/workflow_run. The Worker must not list it.
+    if awk '/^allowedTools:/{f=1;next} /^[A-Za-z]/{f=0} f' "$WORKER_FILE" |
+      grep -q '@cao-mcp-server'; then
+      fail "worker delegation" "allowedTools grants @cao-mcp-server (includes assign/handoff)"
+    else
+      pass "worker delegation" "no CAO orchestration tools granted"
+    fi
+  else
+    warn "worker profile" "profiles/worker.md is missing"
+  fi
+
+  if have opencode; then
+    OPENCODE_VERSION="$(first_version opencode --version)"
+    case "$OPENCODE_VERSION" in
+      2.*)
+        # CAO 2.5.3 builds `opencode --agent <id> --model <m>`; the v2 root
+        # command accepts neither flag and requires `mini --standalone`.
+        warn "opencode generation" "$OPENCODE_VERSION is v2; CAO 2.5.3 launches v1 flags and cannot start a Worker"
+        ;;
+      1.*)
+        pass "opencode generation" "$OPENCODE_VERSION (v1 launch path)"
+        ;;
+      *)
+        warn "opencode generation" "${OPENCODE_VERSION:-unknown}; verify it against CAO 2.5.3"
+        ;;
+    esac
+  fi
+
+  # CAO 2.5.3 hardcodes OPENCODE_CONFIG_DIR to ~/.aws/opencode with no override.
+  # On this host that path is a 9p Windows mount that cannot hold POSIX modes,
+  # so a Worker install would write state that is not owner-only.
+  OPENCODE_CAO_DIR="$HOME/.aws/opencode"
+  OPENCODE_CAO_FS="$(df -T -- "$OPENCODE_CAO_DIR" 2>/dev/null | awk 'NR==2 {print $2}')"
+  if [ -z "$OPENCODE_CAO_FS" ]; then
+    OPENCODE_CAO_FS="$(df -T -- "$HOME/.aws" 2>/dev/null | awk 'NR==2 {print $2}')"
+  fi
+  case "$OPENCODE_CAO_FS" in
+    9p | drvfs | cifs | ntfs | vfat)
+      warn "worker isolation" "~/.aws/opencode is on $OPENCODE_CAO_FS; no owner-only mode is possible there"
+      ;;
+    "")
+      warn "worker isolation" "could not determine the filesystem under ~/.aws"
+      ;;
+    *)
+      OPENCODE_CAO_MODE="$(stat -c '%a' "$OPENCODE_CAO_DIR" 2>/dev/null)"
+      if [ "$OPENCODE_CAO_MODE" = "700" ]; then
+        pass "worker isolation" "$OPENCODE_CAO_FS, mode 0700"
+      else
+        warn "worker isolation" "$OPENCODE_CAO_FS, mode ${OPENCODE_CAO_MODE:-absent}; CAO does not apply 0700 here"
+      fi
+      ;;
+  esac
 else
   warn "agent profiles" "skipped; cao is not installed"
 fi

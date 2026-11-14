@@ -4,11 +4,16 @@ Local-first, multi-agent coding orchestration for this workstation and its Git
 repositories, built on [AWS Labs CLI Agent Orchestrator
 (CAO)](https://github.com/awslabs/cli-agent-orchestrator).
 
-**Status: Phase 03 in progress — Supervisor and Planner configured.** The
-repository, documentation, environment doctor, a pinned local CAO installation,
-a secure ext4 CAO home, and two least-privilege Codex agent profiles exist.
-Worker and Reviewer profiles and any orchestration workflow do not exist yet,
-and no agent has run a live task.
+**Status: Phase 03 in progress — Supervisor and Planner configured; Worker
+configured but blocked.** The repository, documentation, environment doctor, a
+pinned local CAO installation, a secure ext4 CAO home, two least-privilege Codex
+agent profiles, and one OpenCode Worker profile exist. The Worker cannot be
+installed or launched yet: CAO 2.5.3 hardcodes the OpenCode config directory to
+a Windows mount that cannot be owner-only, and it launches OpenCode v1 flags
+that the installed v2 CLI rejects. Both are recorded in
+[docs/model-routing.md](docs/model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+The Reviewer profile and any orchestration workflow do not exist yet, and no
+agent has run a live task.
 
 ## Purpose
 
@@ -45,8 +50,15 @@ TASK 03 was completed on **2026-11-14** and added:
 | Planner profile | `profiles/planner.md` (Codex, installed into the CAO agent store) |
 | Codex security layers | `profiles/codex/orches_{supervisor,planner}.config.toml`, installed to `~/.codex/` |
 
+TASK 04 was completed on **2026-11-14** and added:
+
+| Component | Location | State |
+| --- | --- | --- |
+| Worker profile | `profiles/worker.md` | Validated; **not installed** (blocked) |
+
 The full installation record, rollback procedure, and limitations are in
-[docs/setup.md](docs/setup.md).
+[docs/setup.md](docs/setup.md). Model routing and the two Worker blockers are in
+[docs/model-routing.md](docs/model-routing.md).
 
 ## Target architecture
 
@@ -54,16 +66,17 @@ The full installation record, rollback procedure, and limitations are in
 | --- | --- | --- |
 | Supervisor | **Codex CLI** via CAO's `codex` provider, `profiles/supervisor.md` | Manage the session, delegate work, track execution status, enforce task ordering, and collect results. |
 | Planner | **Codex CLI** via CAO's `codex` provider, `profiles/planner.md` | Analyze requirements, produce an implementation plan, and decompose work into bounded tasks. Read-only. |
-| Workers | OpenCode via CAO's `opencode_cli` provider, initially using a free DeepSeek model | Implement scoped tasks in isolated Git worktrees, run tests, and commit work on dedicated branches. **Not yet configured.** |
+| Workers | OpenCode via CAO's `opencode_cli` provider, `profiles/worker.md`, free DeepSeek model at the `max` variant | Implement scoped tasks in isolated Git worktrees, run tests, and commit work on dedicated branches. **Profile written; installation blocked by two upstream limitations.** |
 | Reviewer | Codex CLI via CAO's `codex` provider | Independently inspect diffs, tests, regressions, and security concerns using a read-only Codex sandbox. **Not yet configured.** |
 | Git integration | Git + CAO worktree support + project scripts | Isolate parallel work, control commits, prepare pull requests. No automatic merges. |
 | Quality gates | Project scripts | Tests, lint, type checking, bounded retry loops, and explicit human approval. |
 | Observability | CAO logs/status + project run records | Session output, task state, failure reports, and later usage/cost visibility. |
 
-Both active profiles are Codex-based. The provider and model identifiers, what
-was verified about them, and what remains untested are recorded in
-[docs/model-routing.md](docs/model-routing.md). Claude Code is not part of the
-active architecture; it remains a documented future option.
+The Supervisor and Planner are Codex-based; the Worker is OpenCode-based. The
+provider and model identifiers, what was verified about them, and what remains
+untested are recorded in [docs/model-routing.md](docs/model-routing.md). Claude
+Code is not part of the active architecture; it remains a documented future
+option.
 
 These are target-state components. See [docs/architecture.md](docs/architecture.md)
 for boundaries and [docs/roadmap.md](docs/roadmap.md) for the phased plan.
@@ -112,10 +125,16 @@ Version notes:
   hard control is a named `codexProfile` with a read-only sandbox; CAO launches
   Codex with `--yolo` unless that profile is set and `allowedTools` contains no
   `"*"`.
+- CAO 2.5.3's OpenCode provider is a **v1** integration: it launches
+  `opencode --agent … --model …`, and it hardcodes the OpenCode config root to
+  `~/.aws/opencode` with no override. The installed OpenCode is **v2.3.0**,
+  whose root command rejects both flags and requires `mini --standalone`. Both
+  facts block the Worker; see
+  [docs/model-routing.md](docs/model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
 
 The installed CLI's `--help` output and package source were used to verify the
 server flags and health endpoint. Provider behavior was re-verified against the
-installed Codex CLI 0.167.0 while creating the TASK 03 profiles; see
+installed Codex CLI 0.167.0 and OpenCode 2.3.0; see
 [docs/model-routing.md](docs/model-routing.md).
 
 ## Prerequisites
@@ -128,7 +147,8 @@ installed Codex CLI 0.167.0 while creating the TASK 03 profiles; see
 - Node.js 18+ and npm for Node-based provider CLIs
 - At least one authenticated provider CLI:
   - Codex CLI (`codex`) — required by the active Supervisor and Planner
-  - OpenCode (`opencode`) — planned for Workers
+  - OpenCode (`opencode`) — the Worker provider; CAO 2.5.3 cannot launch v2,
+    so the Worker is configured but not installed
   - Claude Code (`claude`) — optional, not part of the active architecture
 - Optional: GitHub CLI (`gh`) for the later pull-request workflow
 
@@ -156,6 +176,12 @@ scripts/cao-env.sh cao-server --host 127.0.0.1 --port 9889
 # In another terminal:
 curl -fsS http://127.0.0.1:9889/health
 ```
+
+Do **not** install the Worker profile yet. `bash scripts/cao-env.sh cao install
+--provider opencode_cli ./profiles/worker.md` would write state to
+`~/.aws/opencode`, which cannot be owner-only on this host, and the resulting
+agent could not be launched by CAO 2.5.3. See
+[docs/model-routing.md](docs/model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
 
 `scripts/cao-env.sh` pins `CAO_HOME_DIR` to the secure ext4 runtime directory.
 Use it as a wrapper (as above) so `cao`, `cao-server`, and their MCP
@@ -190,6 +216,7 @@ orches-agents/
 ├── profiles/
 │   ├── supervisor.md         # Codex Supervisor (orchestration only)
 │   ├── planner.md            # Codex Planner (read-only)
+│   ├── worker.md             # OpenCode Worker (write scope; not installed)
 │   └── codex/
 │       ├── orches_supervisor.config.toml   # Codex security layer
 │       └── orches_planner.config.toml      # Codex security layer
@@ -199,8 +226,8 @@ orches-agents/
 └── .gitignore
 ```
 
-Worker and Reviewer profiles, workflows, and gate scripts will be added only in
-their respective phases.
+The Worker profile exists but is not installed; the Reviewer profile, workflows,
+and gate scripts will be added only in their respective phases.
 
 ## Engineering principles
 
@@ -248,6 +275,8 @@ their respective phases.
 ## Roadmap
 
 Phase 02 is complete, and Phase 03 is in progress: the Supervisor and Planner
-profiles exist and are validated. Worker and Reviewer profiles are the remaining
-Phase 03 work, followed by a first authorized orchestration run in Phase 04. No
-agent has been launched yet. See [docs/roadmap.md](docs/roadmap.md).
+profiles exist, are installed, and are validated. The Worker profile is written
+and validated but cannot be installed until its two upstream blockers are
+resolved. The Reviewer profile is the remaining Phase 03 work, followed by a
+first authorized orchestration run in Phase 04. No agent has been launched yet.
+See [docs/roadmap.md](docs/roadmap.md).

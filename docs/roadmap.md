@@ -95,7 +95,8 @@ and any coding task.
 ## Phase 03 — Agent Profiles and Provider Configuration
 
 **Status:** In progress. TASK 03 configured and validated the Supervisor and
-Planner; Worker and Reviewer remain.
+Planner. TASK 04 wrote and validated the Worker profile but could not install it:
+two upstream limitations block it. The Reviewer remains.
 
 **Goal:** define least-privilege profiles for the Supervisor, Planner, Worker,
 and Reviewer and validate them with the installed CAO version.
@@ -115,20 +116,44 @@ and Reviewer and validate them with the installed CAO version.
   attempted and returned HTTP 429 with no output. Model routing and verification
   status are recorded in [model-routing.md](model-routing.md).
 
+**TASK 04 — Configure OpenCode Workers (done 2026-11-14, partially blocked):**
+
+- Worker profile `profiles/worker.md`: provider `opencode_cli`, model
+  `opencode/deepseek-v4.1-flash-free#max` (free tier, `max` variant),
+  `allowedTools: fs_*, execute_bash`, no `mcpServers`.
+- Validates with the installed CAO 2.5.3.
+- Launch command inspected without starting a session: CAO passes
+  `--model 'opencode/deepseek-v4.1-flash-free#max'` verbatim, so the variant is
+  preserved. No inference request was made.
+- Permission translation verified: `read`/`glob`/`grep`/`edit`/`write`/`bash`
+  allowed; `task`, `question`, `webfetch`, `websearch`, `codesearch` denied.
+- **Not installed.** Two upstream blockers, both recorded in
+  [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed):
+  1. CAO 2.5.3 hardcodes OpenCode's config root to `~/.aws/opencode` with no
+     override; that path is a 9p Windows mount with no POSIX modes, so runtime
+     state cannot be owner-only.
+  2. CAO 2.5.3 launches OpenCode v1 flags (`--agent`, `--model`); the installed
+     OpenCode 2.3.0 is v2, whose root command rejects both and requires
+     `mini --standalone`.
+- `scripts/doctor.sh` gained Worker checks: model must keep the `-free` suffix
+  and `#max` pin, no wildcard, no `@cao-mcp-server`, plus WARNs for both
+  blockers. Each guard was negative-tested.
+
 **Remaining work:**
 
-1. Create the Worker profile (OpenCode, write/test scope, verified model) and
-   the Reviewer profile (Codex, its own read-only `codexProfile`).
-2. Verify the Worker's installed OpenCode generation and model identifier, and
-   define behavior when the model is unavailable.
+1. Resolve the two OpenCode blockers with an operator decision — upgrade CAO to
+   a release with the v2 `mini --standalone` path, install an OpenCode v1 CLI
+   for CAO's use, or switch the Worker to a Codex provider with a read-only
+   sandbox. See [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+2. Create the Reviewer profile (Codex, its own read-only `codexProfile`).
 3. Verify the delegation ceiling with the Worker and Reviewer installed.
 4. Document installation commands and any provider-specific limitations.
 
 **Acceptance criteria:**
 
 - [x] The Supervisor and Planner profiles validate with the installed CAO.
-- [ ] Every profile (including Worker and Reviewer) validates with the installed
-      CAO version.
+- [x] The Worker profile validates with the installed CAO version.
+- [ ] The Reviewer profile validates with the installed CAO version.
 - [x] The Supervisor's Codex layer cannot be replaced by `--yolo`: no wildcard
       allowlist, and the built launch command uses `--profile`.
 - [x] The Planner cannot write through Codex: read-only sandbox verified, and it
@@ -139,14 +164,21 @@ and Reviewer and validate them with the installed CAO version.
 - [ ] Reviewer avoids CAO's default `--yolo` and uses a read-only Codex sandbox.
 - [x] No API keys, tokens, or auth files are committed.
 - [x] The configured model identifiers appear in the providers' catalogs; the
-      Worker candidate exists but is rate-limited (HTTP 429).
-- [ ] Profile behavior matrix is documented, including enforcement strength.
+      Worker model exists but is rate-limited (HTTP 429).
+- [x] The Worker preserves the intended model and `max` variant in CAO's launch
+      command, with no fallback model configured.
+- [x] Profile behavior matrix is documented, including enforcement strength
+      ([architecture.md §8.1](architecture.md#81-the-four-enforcement-layers-are-not-interchangeable)).
+- [ ] The Worker is installed and launchable. Blocked; see
+      [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
 
 **Out of scope:** running real coding tasks.
 
 **Known gaps:** no agent has executed a real turn, so terminal-state detection
-and model behavior are unverified. The planned free Worker model returned HTTP
-429 during a probe; see [model-routing.md](model-routing.md).
+and model behavior are unverified. The free Worker model returned HTTP 429
+during a probe and was not retried. The Worker profile cannot be installed or
+launched at all until the two upstream blockers are resolved; see
+[model-routing.md](model-routing.md).
 
 ## Phase 04 — Supervisor / Planner / Worker Orchestration
 

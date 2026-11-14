@@ -66,10 +66,23 @@ TASK 03 configured and validated the first two agent profiles:
   `sandbox_mode = "read-only"` and `approval_policy = "never"`;
 - CAO's home is pinned to `~/.local/state/orches-agents/cao` (ext4, `0700`).
 
-Do not create Worker or Reviewer profiles, orchestration workflows, or gate
-scripts without an explicit new task. Do not launch an agent session. The next
-task is **TASK 04 — Configure OpenCode Workers**, to be started only when
-requested.
+TASK 04 configured the OpenCode Worker but deliberately did not install it:
+
+- **Worker** (`profiles/worker.md`), provider `opencode_cli`, model
+  `opencode/deepseek-v4.1-flash-free#max` (free tier, `max` variant),
+  `allowedTools: fs_*, execute_bash`, and **no** `@cao-mcp-server`;
+- it validates with the installed CAO, and its launch command was inspected
+  without starting a session;
+- it is **not installed**, and both blockers are upstream limitations recorded
+  in `docs/model-routing.md` §5: CAO 2.5.3 hardcodes OpenCode's config root to
+  `~/.aws/opencode` (a 9p Windows mount that cannot hold POSIX modes), and it
+  launches OpenCode v1 flags that the installed v2.3.0 CLI rejects.
+
+Do not install the Worker profile, and do not work around either blocker without
+an explicit operator decision. Do not create the Reviewer profile, orchestration
+workflows, or gate scripts without an explicit new task. Do not launch an agent
+session. The next task is **TASK 05 — Configure Independent Codex Reviewer**, to
+be started only when requested.
 
 Operational boundaries for the installed runtime:
 
@@ -117,7 +130,25 @@ Operational boundaries for the installed runtime:
   default grant includes `@cao-mcp-server`.
 - Worker profiles must not exceed the supervisor's delegation ceiling.
 - The OpenCode provider is experimental in CAO. Verify the installed CAO
-  version and OpenCode CLI generation before relying on it.
+  version and OpenCode CLI generation before relying on it. CAO 2.5.3 launches
+  OpenCode **v1** flags (`--agent`, `--model`); OpenCode v2 requires
+  `mini --standalone --agent … --model …`. Check `opencode --version` and
+  `opencode mini --help` before assuming a launch will work.
+- OpenCode's `allowedTools` vocabulary is derived from `ROLE_TOOL_DEFAULTS`. It
+  recognizes `fs_*` but **not** the narrower `fs_write`; listing `fs_write`
+  warns while translating to the same permission set. Use `fs_*` plus the
+  specific categories you need.
+- In CAO 2.5.3 the MCP grant is per **server**, not per tool. Adding
+  `@cao-mcp-server` also authorizes `assign`, `handoff`, `assign_elastic`,
+  `workflow_run`, `workflow_resume`, and `workflow_start`. A Worker must not
+  list it, or it can mint terminals under another profile and bypass the
+  Supervisor's approval gate. Use blocking `handoff` for Worker reporting.
+- OpenCode has no sandbox equivalent to Codex's `sandbox_mode`. A Worker with
+  `execute_bash` can read any file the operator can read and reach the network.
+  Worktree isolation prevents accidental overlap, not access. Do not describe a
+  Worker as contained.
+- Never configure a fallback model for the Worker. A rate-limited or unavailable
+  free model must stop the task, not degrade to a paid one.
 - Codex tool allowlists are prompt-based. The real control is a named
   `codexProfile` pointing at `$CODEX_HOME/<name>.config.toml` with
   `sandbox_mode = "read-only"` and `approval_policy = "never"`. Never place
@@ -131,8 +162,11 @@ Operational boundaries for the installed runtime:
   `CAO_HOME_DIR` in `scripts/cao-env.sh` (ext4, mode `0700`). CAO's default
   home `~/.aws/cli-agent-orchestrator` resolves through the `~/.aws` symlink to
   the Windows 9p filesystem, where the mode is `0777`. Do not store secrets in
-  either CAO home, and note that `~/.aws/opencode` does not follow
-  `CAO_HOME_DIR`.
+  either CAO home.
+- `OPENCODE_CONFIG_DIR` does **not** follow `CAO_HOME_DIR`. CAO 2.5.3 computes
+  it as `Path.home() / ".aws" / "opencode"` with no environment override, and
+  then sets `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR` itself at launch. Do not
+  assume exporting either variable relocates it.
 - Worktree isolation bounds accidental conflicts, not malicious behavior. A
   worker shell can still access the host and network.
 - Workers must commit their work before their terminal is torn down: CAO's
