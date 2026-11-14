@@ -26,6 +26,9 @@ The separately invoked [synthetic local pilot](local-pilot-runbook.md) exercises
 fixed Planner, Worker and Reviewer fixtures in a disposable Git repository.
 It adds no provider or CAO execution path; its mock approval is not human
 authorization and its live readiness gate remains blocked.
+An optional [synthetic isolation fixture](worker-runtime-isolation.md) uses
+Linux namespaces and a private mount tree for a fixed local test program. It
+does not create a provider execution adapter or authorize a live Worker.
 
 From the project root, using Python 3.13 and only the standard library:
 

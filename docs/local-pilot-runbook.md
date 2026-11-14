@@ -77,6 +77,14 @@ sandbox. No sandbox is installed or configured. Shell-capable Workers require
 separately designed and tested filesystem and network restrictions; a HOME or
 worktree alone is not containment.
 
+An optional, stronger but still synthetic-only namespace fixture is described in
+[worker-runtime-isolation.md](worker-runtime-isolation.md). Run
+`python3.13 -m orches_controller.pilot isolation-smoke --name demo-01` before
+the mock patch, or add `--isolation-smoke` to `readiness`. It uses a fresh
+pilot-owned fixture workspace, checks a separate network namespace against a
+pilot-owned local listener, and does not launch a provider. It keeps diagnostics
+under the ignored pilot directory. Live readiness remains blocked.
+
 The candidate Worker permission mapping also allows `skill` and `todowrite`.
 Their effective implications and plugin contributions remain unresolved. A
 network design must separately permit only the authorized inference transport

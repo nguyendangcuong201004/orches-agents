@@ -226,6 +226,8 @@ def namespace_fixture(home: Path) -> str:
 
 
 def readiness(name: str, manifest: dict[str, Any], rules: dict[str, Any]) -> dict[str, Any]:
+    from ..isolation.launcher import DIMENSIONS
+
     home, repo = _paths(name)
     try:
         reviewer_fixture = _exact_files(home / "reviewer-codex", REVIEWER_FILES)
@@ -276,6 +278,7 @@ def readiness(name: str, manifest: dict[str, Any], rules: dict[str, Any]) -> dic
         },
         "synthetic_reviewer_config": "verified" if reviewer_fixture else "blocked",
         "synthetic_candidate_builder_contracts": contracts,
+        "isolation_checks": dict.fromkeys(DIMENSIONS, "unverified"),
         "namespace_fixture": namespace_fixture(home),
         "role_environment_spec": {
             "worker": "dedicated_home_xdg_workspace_and_os_network_isolation_required",

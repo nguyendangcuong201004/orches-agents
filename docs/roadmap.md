@@ -8,6 +8,12 @@ Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
 ## TASK 07A.2 — Guarded controller admission
 
+**TASK 07B.1 update:** an optional [synthetic Worker isolation
+fixture](worker-runtime-isolation.md) tests a private mount tree, namespace
+network denial and bounded process lifecycle. It is not an OpenCode runtime;
+provider egress, credentials, Reviewer isolation and live authorization remain
+blocked. TASK 07B.2 concerns the independent Reviewer boundary.
+
 **TASK 07A.4 update:** a [synthetic local pilot](local-pilot-runbook.md) prepares
 an isolated disposable test repository and exercises fixed mock stages with
 the existing controller. It is not a live CAO integration; Worker and Reviewer
