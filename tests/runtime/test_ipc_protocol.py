@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import time
 import unittest
 
 from orches_controller.runtime import network
@@ -15,6 +16,29 @@ class FramingTests(unittest.TestCase):
     def _read(self, conn: socket.socket, timeout: float = 5.0) -> bytes:
         conn.settimeout(timeout)
         return network._read_until_newline(conn, network.IPC_MAX_REQUEST_BYTES)
+
+    def test_slow_fragmentation_does_not_extend_deadline(self):
+        server, client = socket.socketpair()
+        server.settimeout(0.16)
+        def send_slowly():
+            for _ in range(5):
+                time.sleep(0.06)
+                try:
+                    client.sendall(b"x")
+                except OSError:
+                    return
+        thread = threading.Thread(target=send_slowly)
+        thread.start()
+        start = time.monotonic()
+        try:
+            with self.assertRaises(network.IpcProtocolError) as caught:
+                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
+            self.assertEqual(caught.exception.code, "timeout")
+            self.assertLess(time.monotonic() - start, 0.5)
+        finally:
+            server.close()
+            client.close()
+            thread.join()
 
     def test_frame_split_across_recv_calls(self):
         server, client = socket.socketpair()

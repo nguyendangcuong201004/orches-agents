@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import socket
+import time
 from typing import Any
 
 APPROVED_ENDPOINT = ("127.0.0.1", 18999)
@@ -146,11 +147,22 @@ def validate_ipc_request(raw: bytes) -> dict[str, Any]:
     return obj
 
 
-def _read_until_newline(conn: socket.socket, max_bytes: int) -> bytes:
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise IpcProtocolError("timeout")
+    return remaining
+
+
+def _read_until_newline(conn: socket.socket, max_bytes: int, deadline: float | None = None) -> bytes:
     buf = bytearray()
     hard_limit = max_bytes + 65536
+    if deadline is None and conn.gettimeout() is not None:
+        deadline = time.monotonic() + conn.gettimeout()
     while True:
         try:
+            if deadline is not None:
+                conn.settimeout(_remaining(deadline))
             chunk = conn.recv(4096)
         except socket.timeout as exc:
             raise IpcProtocolError("timeout") from exc
@@ -175,12 +187,13 @@ def _read_until_newline(conn: socket.socket, max_bytes: int) -> bytes:
     raise IpcProtocolError("premature_eof")
 
 
-def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float) -> bytes:
-    conn.settimeout(timeout)
+def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float, *, deadline: float | None = None) -> bytes:
+    deadline = deadline if deadline is not None else time.monotonic() + timeout
     chunks: list[bytes] = []
     total = 0
     while True:
         try:
+            conn.settimeout(_remaining(deadline))
             chunk = conn.recv(4096)
         except socket.timeout as exc:
             raise IpcProtocolError("timeout") from exc
@@ -198,10 +211,11 @@ def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float) -> bytes:
 
 
 def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, int], timeout: float = IPC_TIMEOUT_SECONDS) -> None:
+    deadline = time.monotonic() + timeout
     conn.settimeout(timeout)
     request_id: str | None = None
     try:
-        raw = _read_until_newline(conn, IPC_MAX_REQUEST_BYTES)
+        raw = _read_until_newline(conn, IPC_MAX_REQUEST_BYTES, deadline)
     except IpcProtocolError as exc:
         response = {"status": "rejected", "error": exc.code}
         try:
@@ -231,7 +245,9 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
             pass
         return
     try:
-        upstream = socket.create_connection(endpoint, timeout=timeout)
+        upstream = socket.create_connection(endpoint, timeout=_remaining(deadline))
+    except IpcProtocolError:
+        return
     except (OSError, socket.timeout, TimeoutError):
         response = {"request_id": request_id, "status": "rejected", "error": "endpoint_unreachable"}
         try:
@@ -240,9 +256,9 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
             pass
         return
     try:
-        upstream.settimeout(timeout)
+        upstream.settimeout(_remaining(deadline))
         upstream.sendall(b"synthetic_probe\n")
-        data = _recv_bounded(upstream, IPC_MAX_RESPONSE_BYTES, timeout)
+        data = _recv_bounded(upstream, IPC_MAX_RESPONSE_BYTES, timeout, deadline=deadline)
     except IpcProtocolError as exc:
         response = {"request_id": request_id, "status": "rejected", "error": exc.code}
         try:
@@ -266,8 +282,9 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
         response = {"request_id": request_id, "status": "rejected", "error": "oversized_response"}
         encoded = (json.dumps(response) + "\n").encode("utf-8")
     try:
+        conn.settimeout(_remaining(deadline))
         conn.sendall(encoded)
-    except OSError:
+    except (OSError, IpcProtocolError):
         pass
 
 

@@ -156,6 +156,12 @@ The synthetic Worker checks explicit rejection replies and the expected
 success body; response validation and transport failure classification are not
 yet consistently integrated into both sides of the production protocol.
 
+TASK 07B.6R adds monotonic deadlines to parent request and upstream reads.
+The existing synthetic workflow still reuses one socket for multiple requests,
+so it is not yet a single-transaction protocol: delayed pipelining is not
+reliably rejected, and end-to-end deadline and classification guarantees
+remain incomplete. No production IPC integrity claim is made.
+
 The synthetic IPC channel is a parent-owned Unix socketpair for fixed synthetic
 JSON requests. It is not an HTTP/HTTPS proxy and cannot carry OpenCode's real
 provider transport without a separate adapter. No credential-bearing proxy is

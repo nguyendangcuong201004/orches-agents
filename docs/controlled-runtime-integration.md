@@ -197,8 +197,9 @@ python3.13 -m orches_controller.runtime network-smoke --name eval-net-01
 
 ## TASK 07B.6 — Offline OpenCode Worker preparation
 
-`worker-preflight` inspects the installed OpenCode CLI offline. It never
-launches inference, contacts a provider or reads credentials.
+`worker-preflight` hashes the local executable and inspects the project-owned
+proposal without executing OpenCode. The measured digest is not independent
+provenance; version, schema and effective CLI behavior remain unverified.
 
 ```bash
 python3.13 -m orches_controller.runtime worker-preflight
@@ -232,3 +233,20 @@ python3.13 -m orches_controller.runtime worker-preflight
   stop; it is not yet implemented.
 
 `runtime_allowed` remains `false` and `actual_model_calls` remains `0`.
+
+## TASK 07B.6R — Offline controls and disclosure
+
+An earlier `opencode debug config` inspection unexpectedly loaded personal
+configuration. The operator should review their own session and diagnostic logs
+for unintended disclosure; do not copy sensitive values into project reports.
+Current preflight does not execute the CLI. Environment sanitization alone is
+not filesystem or network isolation; any future CLI inspection requires a
+verified hermetic boundary.
+
+The SQLite offline approval ledger supports atomic one-use consumption,
+revocation and durable replay detection. It has separate issuer and consumer
+interfaces, but does not authenticate the operator or protect the database from
+an untrusted caller. It is not connected to live execution and is not an
+approval service. Database ownership, trusted issuance, independently verified
+policy binding and recovery need review. Provider-request counting and enforced
+termination are absent; a single CLI invocation can make multiple requests.

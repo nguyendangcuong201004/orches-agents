@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,12 @@ from .worker_runtime import (
 
 CHECKS = (
     "opencode_executable_identity",
+    "opencode_executable_exists",
+    "opencode_local_digest",
+    "opencode_version_compatibility",
+    "opencode_trusted_provenance",
+    "effective_configuration_inheritance",
+    "durable_authorization_ledger",
     "offline_cli_compatibility",
     "managed_configuration_validity",
     "model_pin",
@@ -78,6 +84,12 @@ def _inspect_managed_config() -> tuple[dict[str, Any], list[str]]:
     return data, blockers
 
 
+def parse_opencode_version(output: str) -> str | None:
+    """Parse an entire version response, not an arbitrary matching substring."""
+    match = re.fullmatch(r"(?:opencode v)?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", output.strip())
+    return ".".join(match.groups()) if match else None
+
+
 def _executable_identity(path: Path) -> tuple[bool, str | None, list[str]]:
     blockers: list[str] = []
     if path.is_symlink() or not path.is_file():
@@ -86,36 +98,15 @@ def _executable_identity(path: Path) -> tuple[bool, str | None, list[str]]:
         return False, None, ["opencode_executable_untrusted_path"]
     try:
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
-        proc = subprocess.run([str(path), "--version"], capture_output=True, text=True, timeout=15,
-                              env={"HOME": "/dev/null", "PATH": "/usr/bin:/bin", "LANG": "C"},
-                              cwd="/", check=False)
-    except (OSError, subprocess.SubprocessError, UnicodeError):
+    except OSError:
         return False, None, ["opencode_executable_introspection_failed"]
-    output = (proc.stdout + proc.stderr).strip()
-    if proc.returncode != 0 or output != "opencode v2.3.0":
-        blockers.append("opencode_version_unrecognized")
     identity = f"{path}:{sha}"
     return True, identity, blockers
 
 
 def _offline_cli_contract() -> list[str]:
-    blockers: list[str] = []
-    for args, needle in (
-        (["--help"], "--standalone"),
-        (["run", "--help"], "--model"),
-        (["mini", "--help"], "--agent"),
-    ):
-        try:
-            proc = subprocess.run([str(OPENCODE_EXECUTABLE), *args],
-                                  capture_output=True, text=True, timeout=15,
-                                  env={"HOME": "/dev/null", "PATH": "/usr/bin:/bin", "LANG": "C"},
-                                  cwd="/", check=False)
-        except (OSError, subprocess.SubprocessError, UnicodeError):
-            blockers.append("opencode_help_" + args[0].strip("-") + "_failed")
-            continue
-        if proc.returncode != 0 or needle not in (proc.stdout + proc.stderr):
-            blockers.append("opencode_contract_flag_missing")
-    return blockers
+    # No execution without an independently verified filesystem and network boundary.
+    return ["hermetic_cli_inspection_not_available"]
 
 
 def worker_preflight() -> dict[str, Any]:
@@ -139,11 +130,12 @@ def worker_preflight() -> dict[str, Any]:
     if executable_ok and not executable_blockers:
         # A locally measured hash is not a trusted identity pin.
         checks["opencode_executable_identity"] = _status("unverified")
+        checks["opencode_executable_exists"] = _status("verified")
+        checks["opencode_local_digest"] = _status("verified")
 
     contract_blockers = _offline_cli_contract()
     blockers.extend(contract_blockers)
-    if not contract_blockers:
-        checks["offline_cli_compatibility"] = _status("verified")
+    # Help text, even when safely obtained, does not prove effective behavior.
 
     # Config-level permission intent is visible; effective tool isolation is not
     # proven without executing a session, which this command never does.
@@ -155,6 +147,7 @@ def worker_preflight() -> dict[str, Any]:
     checks["real_provider_transport_readiness"] = _status("blocked")
     checks["real_provider_authentication"] = _status("blocked")
     checks["one_use_human_authorization"] = _status("blocked")
+    checks["durable_authorization_ledger"] = _status("unverified")
     checks["cost_and_quota_enforcement"] = _status("blocked")
     checks["stop_recovery_readiness"] = _status("unverified")
     checks["first_run_plugin_behavior"] = _status("blocked")
