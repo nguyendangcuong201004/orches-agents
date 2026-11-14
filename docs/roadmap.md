@@ -8,6 +8,12 @@ Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
 ## TASK 07A.2 — Guarded controller admission
 
+**TASK 07B.2 update:** the separate [synthetic Reviewer
+fixture](reviewer-runtime-isolation.md) tests a hash-bound read-only snapshot,
+independent synthetic configuration and no-egress process. Real Codex
+authentication, effective capabilities and provider initialization remain
+blocked. A later TASK 07B.3 requires a separate decision.
+
 **TASK 07B.1 update:** an optional [synthetic Worker isolation
 fixture](worker-runtime-isolation.md) tests a private mount tree, namespace
 network denial and bounded process lifecycle. It is not an OpenCode runtime;

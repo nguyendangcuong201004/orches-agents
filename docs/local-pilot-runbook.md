@@ -85,6 +85,13 @@ pilot-owned fixture workspace, checks a separate network namespace against a
 pilot-owned local listener, and does not launch a provider. It keeps diagnostics
 under the ignored pilot directory. Live readiness remains blocked.
 
+After a passing mock Worker run, the separate
+[synthetic Reviewer fixture](reviewer-runtime-isolation.md) can be run with
+`python3.13 -m orches_controller.pilot reviewer-smoke --name demo-01`, or via
+`readiness --name demo-01 --reviewer-smoke`. It uses an independently copied,
+read-only synthetic snapshot and does not invoke Codex inference. It does not
+change the meaning of the earlier mock review or grant merge authorization.
+
 The candidate Worker permission mapping also allows `skill` and `todowrite`.
 Their effective implications and plugin contributions remain unresolved. A
 network design must separately permit only the authorized inference transport

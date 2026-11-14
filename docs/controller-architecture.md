@@ -29,6 +29,9 @@ authorization and its live readiness gate remains blocked.
 An optional [synthetic isolation fixture](worker-runtime-isolation.md) uses
 Linux namespaces and a private mount tree for a fixed local test program. It
 does not create a provider execution adapter or authorize a live Worker.
+The separate [synthetic Reviewer fixture](reviewer-runtime-isolation.md)
+checks a hash-bound read-only snapshot and isolated configuration. Its mock
+verdict does not establish live Codex capabilities or authorize a merge.
 
 From the project root, using Python 3.13 and only the standard library:
 

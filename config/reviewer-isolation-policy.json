@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "provider": "codex",
+  "model": "gpt-6.1-terra",
+  "reasoning": "xhigh",
+  "security_profile": "orches_reviewer",
+  "sandbox": "read-only",
+  "network": "no_egress",
+  "tool_grants": ["fs_read", "fs_list"],
+  "mcp_servers": [],
+  "plugins": [],
+  "hooks": [],
+  "apps": [],
+  "delegation": false,
+  "launch_overrides": [],
+  "runtime_allowed": false
+}
