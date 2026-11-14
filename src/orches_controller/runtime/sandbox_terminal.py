@@ -291,10 +291,8 @@ def init_tmux_backend() -> dict[str, Any]:
             result["tmux_version"] = (major, minor) >= (3, 3)
         else:
             result["tmux_version"] = False
-            result["version_debug"] = f"no match: {ver_result.stdout!r}"
-    except (subprocess.SubprocessError, OSError, ValueError, re.error) as e:
+    except (subprocess.SubprocessError, OSError, ValueError, re.error):
         result["tmux_version"] = False
-        result["version_debug"] = f"exception: {e}"
 
     # Single Python script that does all tmux operations
     script = f'''
@@ -428,6 +426,24 @@ try:
 except Exception as e:
     print("SESSION_LIST_ERROR:" + str(e), flush=True)
 
+# Attempt to stop the tmux server explicitly
+try:
+    subprocess.run(["tmux", "kill-server"], capture_output=True, text=True, timeout=5)
+    print("TMUX_KILL_SERVER_SENT", flush=True)
+except Exception as e:
+    print("TMUX_KILL_SERVER_ERROR:" + str(e), flush=True)
+
+# Verify tmux server is gone
+time.sleep(0.5)
+try:
+    result = subprocess.run(["tmux", "list-sessions"], capture_output=True, text=True, timeout=5)
+    if result.returncode != 0 and ("no server running" in result.stderr.lower() or "no such file" in result.stderr.lower()):
+        print("TMUX_SERVER_GONE", flush=True)
+    else:
+        print("TMUX_SERVER_STILL_RUNNING", flush=True)
+except Exception as e:
+    print("TMUX_SERVER_CHECK_ERROR:" + str(e), flush=True)
+
 # tmux server process check omitted (causes embedded null byte error)
 '''
 
@@ -438,21 +454,10 @@ except Exception as e:
             env={**os.environ, "TMUX_TMPDIR": "/tmp"}
         )
         stdout = proc.stdout
-        stderr = proc.stderr
-
-        # Debug: include stdout/stderr in result for diagnosis
-        result["debug_stdout"] = stdout[:3000]
-        result["debug_stderr"] = stderr[:3000]
-        result["debug_rc"] = proc.returncode
 
         # Parse results from stdout
         if "BACKEND_INIT_OK" in stdout:
             result["backend_init"] = True
-        if "SESSION_CREATE_FAILED" in stdout:
-            # Record the failure reason
-            for line in stdout.splitlines():
-                if line.startswith("SESSION_CREATE_FAILED:"):
-                    result["session_create_error"] = line[len("SESSION_CREATE_FAILED:"):]
         if "SESSION_CREATED:" in stdout:
             result["session_created"] = True
             result["window_created"] = True
@@ -471,21 +476,18 @@ except Exception as e:
             result["response_verified"] = False
         if "HISTORY_CAPTURED" in stdout:
             result["history_captured"] = True
-        if "HISTORY_ERROR:" in stdout:
-            for line in stdout.splitlines():
-                if line.startswith("HISTORY_ERROR:"):
-                    result["history_error"] = line[len("HISTORY_ERROR:"):]
         if "SESSION_KILLED" in stdout:
             result["session_terminated"] = True
         if "CAO_SESSIONS:0" in stdout:
             result["session_terminated"] = True
-        # tmux_server_stopped is based on CAO_SESSIONS:0 (sessions gone)
-        if "CAO_SESSIONS:0" in stdout:
+        # tmux_server_stopped requires explicit verification, not just session deletion
+        if "TMUX_SERVER_GONE" in stdout:
             result["tmux_server_stopped"] = True
+        elif "TMUX_SERVER_STILL_RUNNING" in stdout:
+            result["tmux_server_stopped"] = False
 
-    except (subprocess.SubprocessError, OSError, ValueError) as e:
-        result["debug_exception"] = str(e)
-        result["debug_exception_type"] = type(e).__name__
+    except (subprocess.SubprocessError, OSError, ValueError):
+        pass
 
     return result
 

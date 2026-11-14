@@ -36,30 +36,30 @@ class NetworkBoundaryTests(unittest.TestCase):
     """Pure unit tests for the network boundary policy."""
 
     def test_approved_endpoint_allowed(self):
-        boundary = network.NetworkBoundary({("127.0.0.1", 18999)})
+        boundary = network.AdvisoryNetworkPolicy({("127.0.0.1", 18999)})
         self.assertTrue(boundary.is_allowed("127.0.0.1", 18999))
 
     def test_unapproved_endpoint_denied(self):
-        boundary = network.NetworkBoundary({("127.0.0.1", 18999)})
+        boundary = network.AdvisoryNetworkPolicy({("127.0.0.1", 18999)})
         self.assertFalse(boundary.is_allowed("127.0.0.1", 18998))
 
     def test_cao_management_port_denied(self):
-        boundary = network.NetworkBoundary({("127.0.0.1", 18999)})
+        boundary = network.AdvisoryNetworkPolicy({("127.0.0.1", 18999)})
         self.assertFalse(boundary.is_allowed("127.0.0.1", 19889))
         self.assertFalse(boundary.is_allowed("127.0.0.1", 9889))
 
     def test_ipv6_denied(self):
-        boundary = network.NetworkBoundary({("127.0.0.1", 18999)})
+        boundary = network.AdvisoryNetworkPolicy({("127.0.0.1", 18999)})
         self.assertFalse(boundary.is_allowed("::1", 18999))
 
     def test_denied_log_recorded(self):
-        boundary = network.NetworkBoundary({("127.0.0.1", 18999)})
+        boundary = network.AdvisoryNetworkPolicy({("127.0.0.1", 18999)})
         boundary.is_allowed("127.0.0.1", 9999)
         self.assertEqual(len(boundary.denied_log), 1)
         self.assertEqual(boundary.denied_log[0], ("127.0.0.1", 9999))
 
     def test_empty_boundary_denies_all(self):
-        boundary = network.NetworkBoundary(set())
+        boundary = network.AdvisoryNetworkPolicy(set())
         self.assertFalse(boundary.is_allowed("127.0.0.1", 80))
         self.assertFalse(boundary.is_allowed("127.0.0.1", 443))
 
@@ -67,13 +67,13 @@ class NetworkBoundaryTests(unittest.TestCase):
         # Start a synthetic listener
         sock = network.synthetic_listener(18999)
         try:
-            boundary = network.NetworkBoundary({("127.0.0.1", 18999)})
+            boundary = network.AdvisoryNetworkPolicy({("127.0.0.1", 18999)})
             self.assertTrue(boundary.connect("127.0.0.1", 18999))
         finally:
             sock.close()
 
     def test_connect_to_denied_returns_false(self):
-        boundary = network.NetworkBoundary({("127.0.0.1", 18999)})
+        boundary = network.AdvisoryNetworkPolicy({("127.0.0.1", 18999)})
         self.assertFalse(boundary.connect("127.0.0.1", 18998))
 
 

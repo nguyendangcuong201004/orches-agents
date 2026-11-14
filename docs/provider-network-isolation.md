@@ -5,6 +5,19 @@ TASK 07B.5 implemented a synthetic network isolation boundary and
 corrected terminal lifecycle verification weaknesses. No real provider
 was contacted. `runtime_allowed` remains `false`.
 
+## Advisory vs enforced networking
+
+**Advisory connection policy** (`AdvisoryNetworkPolicy`): Determines whether a
+requested destination is approved. This is a Python-level check that only
+constrains cooperative callers. It is NOT OS enforcement.
+
+**Process network boundary** (`ProcessNetworkBoundary`): Uses Linux network
+namespaces to prevent a restricted process from bypassing the policy. This
+is OS-enforced but not yet fully implemented.
+
+A process that does not call the advisory policy is NOT constrained by it.
+Only the process network boundary provides actual isolation.
+
 ## Selected network architecture
 
 The boundary uses a **policy-enforced allowlist** model:
