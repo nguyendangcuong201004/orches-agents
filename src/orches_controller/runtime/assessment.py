@@ -120,6 +120,9 @@ def assess(pilot_name: str | None = None) -> dict[str, Any]:
                                "not enforced at a live provider boundary"),
         "stop_recovery": _item("blocked", "candidate startup not attempted", "real candidate process",
                                "no owned CAO process or endpoint shutdown verified"),
+        "terminal_backend": _item("unverified", "runtime/terminal.py + sandbox_terminal.py",
+                                  "provider-free tmux backend lifecycle",
+                                  "not run by this read-only assessment"),
     }
     if pilot_name is not None:
         revision_ok, report_status = _pilot_evidence(pilot_name)

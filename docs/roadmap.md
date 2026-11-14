@@ -19,6 +19,11 @@ with owned shutdown. Live AI pilot remains blocked on dependency review,
 provider egress, credentials, effective Worker/Reviewer controls and human
 approval. See [candidate-startup-hardening.md](candidate-startup-hardening.md).
 
+**TASK 07B.4 update:** the candidate's tmux backend was verified inside a
+private namespace: synthetic session created, input/output confirmed, cleaned
+up. No provider or model launched. Live AI pilot remains blocked. See
+[candidate-terminal-lifecycle.md](candidate-terminal-lifecycle.md).
+
 **TASK 07B.2 update:** the separate [synthetic Reviewer
 fixture](reviewer-runtime-isolation.md) tests a hash-bound read-only snapshot,
 independent synthetic configuration and no-egress process. Real Codex

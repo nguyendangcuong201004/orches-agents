@@ -15,6 +15,11 @@ private namespace with owned process and endpoint checks. Dependency security,
 upstream provenance and all live AI controls remain unresolved, so the pilot is
 still no-go. See [candidate-startup-hardening.md](candidate-startup-hardening.md).
 
+**TASK 07B.4 update:** the candidate's tmux backend was exercised inside a
+private namespace: one synthetic session was created, input/output verified, and
+cleaned up. No provider or model was launched. See
+[candidate-terminal-lifecycle.md](candidate-terminal-lifecycle.md).
+
 ## Run the assessment
 
 From the project root:

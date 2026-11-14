@@ -180,6 +180,7 @@ record; enforced cost ceilings; and a tested stop/rollback for a real
 CAO+provider process tree. The Supervisor remains unnecessary for the
 three-call pilot.
 
-Next step: a separately authorized **provider-free CAO session-creation
-test** (still no model call) to validate storage, terminal lifecycle and tmux
+TASK 07B.4 completed this step: see [candidate-terminal-lifecycle.md](candidate-terminal-lifecycle.md).
+
+Next step: a separately authorized provider integration test (still no model call) to validate storage, terminal lifecycle and tmux
 ownership against the same boundary, before any provider integration.
