@@ -18,7 +18,8 @@ runtime (2.5.3) and a compatible tmux. TASK 03 added the first two agent
 profiles — Codex-based Supervisor and Planner — and moved CAO's data directory
 to an owner-only ext4 path. TASK 04 added an OpenCode Worker profile but did not
 install it: two upstream limitations block a safe install (see §4.3). The
-Reviewer profile and workflow phases remain future work.
+Reviewer profile is installed and sandbox-tested in TASK 05; actual review and
+workflow phases remain future work.
 
 ## 2. Verified CAO baseline
 
@@ -262,7 +263,12 @@ See §9 for how the enforcement layers differ.
 
 **Provider:** Codex CLI (`codex`).
 
-**Status:** not implemented. Planned for a later phase.
+**Status:** `profiles/reviewer.md` and its separate `orches_reviewer` security
+layer are installed and validated. A no-inference sandbox probe read the
+repository, denied a disposable repository write with `EROFS`, and denied a
+network socket with `EPERM`. The built command selects the named profile, model
+and effort without a bypass flag or injected MCP overrides. Actual review and
+separate-session independence are untested.
 
 **Responsibilities:**
 
@@ -276,14 +282,22 @@ See §9 for how the enforcement layers differ.
 - Read-only. The Reviewer must not modify the worktree or commit.
 - Must run under a named Codex profile with a read-only sandbox and a
   non-interactive approval policy. Do not rely on prompt-only restrictions.
-- Must not be the same provider instance that produced the change when an
-  independent review is required.
+- Must run in a separate execution context from the author and Planner, and
+  independently verify their claims.
 
 CAO launches Codex with `--yolo` by default, which makes Codex sandbox settings
 inert. A `codexProfile` that sets `sandbox_mode = "read-only"` and
 `approval_policy = "never"` is the supported way to avoid that. The Reviewer
 profile must not use `allowedTools: ["*"]` or `--yolo`, because either would
 restore the bypass.
+
+The Reviewer explicitly overrides the built-in `reviewer` role's broader
+defaults with `fs_read` and `fs_list` and declares no MCP servers. CAO's Codex
+allowlist is prompt-based, and inherited Codex MCP servers or CAO plugins may
+still be delivered outside the agent shell sandbox. An empty MCP map does not
+remove inherited servers. Complete MCP and automatic-network denial is not
+verified; inspect the effective runtime configuration before authorizing a
+session. See [review-contract.md](review-contract.md).
 
 ### 4.5 Git integration layer
 
@@ -488,7 +502,7 @@ capabilities, while provider details live in agent profiles and thin adapters.
 | Supervisor | Codex (`codex`) — implemented | `codexProfile: orches_supervisor` keeps `sandbox_mode = "read-only"` and `approval_policy = "never"`. Delegation uses `@cao-mcp-server`, which Codex launches outside the sandbox. Any `"*"` in `allowedTools` forces `--yolo` and discards the profile. |
 | Planner | Codex (`codex`) — implemented | `codexProfile: orches_planner`, same sandbox floor, and **no** `mcpServers`, so the Planner has no delegation tools at all. |
 | Worker | OpenCode (`opencode_cli`) — profile written, not installed | Experimental CAO provider; permissions are install-time; MCP grants are per server, so a Worker cannot hold `send_message` without also holding `assign`; no runtime `--yolo` widening; no filesystem sandbox. |
-| Reviewer | Codex (`codex`) — planned | Needs its own named `codexProfile`; must not reuse the Supervisor's layer, which grants orchestration tools. |
+| Reviewer | Codex (`codex`) — installed | Own `orches_reviewer` layer; shell sandbox tested, inherited MCP configuration not ruled out. |
 | Planner (alternative) | Claude Code (`claude_code`) — not active | CAO offers hard tool enforcement and a `plan` permission mode. Documented as a future option only; it is not part of the current configuration. |
 
 DeepSeek is the configured Worker model, not an architectural dependency. The
@@ -507,7 +521,7 @@ Provider-specific caveats that must remain visible:
   modes. First launch against a fresh CAO config directory may install plugin
   dependencies and take longer than later launches. A project-local
   `opencode.json` can override CAO's tool wiring.
-- **Codex:** `--yolo` makes sandbox configuration inert. Supervisor and Planner
+- **Codex:** `--yolo` makes sandbox configuration inert. Supervisor, Planner and Reviewer
   opt out through `codexProfile`; interactive approval modes are unsuitable for
   unattended CAO terminals. A profile layer at
   `$CODEX_HOME/<name>.config.toml` is required; the legacy

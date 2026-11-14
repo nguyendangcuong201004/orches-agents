@@ -327,7 +327,7 @@ section "Agent profiles"
 # starts a provider. It runs against the repository copies so an uninstalled or
 # stale store copy is visible.
 if have cao; then
-  for profile in supervisor planner worker; do
+  for profile in supervisor planner worker reviewer; do
     PROFILE_FILE="$PROJECT_ROOT/profiles/$profile.md"
     if [ ! -f "$PROFILE_FILE" ]; then
       fail "profile $profile" "profiles/$profile.md is missing"
@@ -377,7 +377,7 @@ if have cao; then
   # The security floors are enforced by Codex, not by prompt text. Check the
   # installed layers directly so a hand-edited file is caught here.
   CODEX_PROFILE_DIR="${CODEX_HOME:-$HOME/.codex}"
-  for profile in orches_supervisor orches_planner; do
+  for profile in orches_supervisor orches_planner orches_reviewer; do
     SEC_FILE="$CODEX_PROFILE_DIR/$profile.config.toml"
     if [ ! -f "$SEC_FILE" ]; then
       fail "codex $profile" "missing $SEC_FILE (run 'bash scripts/cao-env.sh codex-install')"
@@ -400,7 +400,7 @@ if have cao; then
   # A "*" allowlist makes CAO ignore codexProfile and launch with --yolo.
   # Match only a list entry that is exactly '*', optionally quoted, so a
   # comment containing an asterisk does not trip the check.
-  for profile in supervisor planner worker; do
+  for profile in supervisor planner worker reviewer; do
     PROFILE_FILE="$PROJECT_ROOT/profiles/$profile.md"
     [ -f "$PROFILE_FILE" ] || continue
     if awk '/^allowedTools:/{f=1;next} /^[A-Za-z]/{f=0} f' "$PROFILE_FILE" |
@@ -410,6 +410,52 @@ if have cao; then
       pass "tool ceiling $profile" "no wildcard allowlist"
     fi
   done
+
+  # Parse YAML rather than grepping its spelling: flow lists, aliases and quoted
+  # values must not bypass the Reviewer's complete least-privilege policy.
+  if [ -x "${CAO_PYTHON:-}" ] && [ -f "$PROJECT_ROOT/profiles/reviewer.md" ]; then
+    if "$CAO_PYTHON" - "$PROJECT_ROOT/profiles/reviewer.md" <<'PY'
+import sys
+import frontmatter
+
+try:
+    p = frontmatter.load(sys.argv[1]).metadata
+    expected = {
+        "name": "reviewer", "description": "Independent code reviewer",
+        "provider": "codex", "role": "reviewer", "model": "gpt-6.1-terra",
+        "codexProfile": "orches_reviewer",
+        "codexConfig": {"model_reasoning_effort": "xhigh"},
+        "allowedTools": ["fs_read", "fs_list"],
+    }
+    if p != expected:
+        raise ValueError("unexpected Reviewer fields or permissions")
+except Exception as exc:
+    print(f"Reviewer policy mismatch: {exc}", file=sys.stderr)
+    sys.exit(1)
+PY
+    then
+      pass "reviewer policy" "exact model, effort, named layer, tools; no profile MCP"
+    else
+      fail "reviewer policy" "unsafe or unexpected Reviewer configuration"
+    fi
+  else
+    fail "reviewer policy" "CAO Python or Reviewer profile unavailable"
+  fi
+
+  if [ -f "$ACTIVE_CAO_HOME/agent-store/reviewer.md" ] &&
+    cmp -s "$PROJECT_ROOT/profiles/reviewer.md" "$ACTIVE_CAO_HOME/agent-store/reviewer.md"; then
+    pass "reviewer store" "matches repository profile"
+  else
+    fail "reviewer store" "missing or differs from repository profile"
+  fi
+  REVIEWER_LAYER="$CODEX_PROFILE_DIR/orches_reviewer.config.toml"
+  if [ -f "$REVIEWER_LAYER" ] && [ ! -L "$REVIEWER_LAYER" ] &&
+    [ -O "$REVIEWER_LAYER" ] && [ "$(stat -c '%a' "$REVIEWER_LAYER")" = "600" ] &&
+    cmp -s "$PROJECT_ROOT/profiles/codex/orches_reviewer.config.toml" "$REVIEWER_LAYER"; then
+    pass "reviewer layer" "owner-only and matches repository"
+  else
+    fail "reviewer layer" "missing, unsafe, or differs from repository"
+  fi
 
   # -------------------------------------------------------------------------
   # Worker readiness.

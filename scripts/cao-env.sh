@@ -111,7 +111,7 @@ orches_cao_home_fstype() {
 
 # Install the repository's named Codex profile layers into the Codex home.
 #
-# Only the two files this project owns are written. They overwrite files of the
+# Only the three files this project owns are written. They overwrite files of the
 # same name (which this project created) and leave every other Codex setting,
 # including config.toml, untouched. Each file is written with mode 0600.
 orches_codex_install_profiles() {
@@ -131,13 +131,20 @@ orches_codex_install_profiles() {
     return 1
   fi
 
-  for name in orches_supervisor orches_planner; do
+  for name in orches_supervisor orches_planner orches_reviewer; do
     src="$src_dir/$name.config.toml"
     dest="$dest_dir/$name.config.toml"
 
     if [ ! -f "$src" ]; then
       orches_cao_warn "missing profile source: $src"
       return 1
+    fi
+
+    # Preserve unchanged layers, including their inode and timestamps.
+    if [ -f "$dest" ] && [ ! -L "$dest" ] &&
+      cmp -s -- "$src" "$dest" && [ "$(stat -c '%a' -- "$dest")" = "600" ]; then
+      installed=$((installed + 1))
+      continue
     fi
 
     # Write through a temporary file in the destination directory so an
