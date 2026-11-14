@@ -183,3 +183,14 @@ boundary and owned lifecycle. Only then consider a separately authorized
 provider-free health test. Real provider initialization additionally requires
 the Worker and Reviewer controls, credentials, egress, cost controls and
 independent human approval above.
+
+## TASK 07B.5R2 — Network isolation and controlled IPC
+
+`network-smoke` runs one real synthetic Worker inside a private Linux network
+namespace and verifies direct host-connect denial, descriptor isolation, one
+approved IPC exchange through a trusted parent, unauthorized IPC denial, and
+owned cleanup. It makes no model calls and does not start CAO.
+
+```bash
+python3.13 -m orches_controller.runtime network-smoke --name eval-net-01
+```

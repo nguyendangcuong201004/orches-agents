@@ -1,9 +1,10 @@
 # Provider Network Isolation
 
-**Status: synthetic boundary implemented; real provider egress blocked.**
-TASK 07B.5 implemented a synthetic network isolation boundary and
-corrected terminal lifecycle verification weaknesses. No real provider
-was contacted. `runtime_allowed` remains `false`.
+**Status: real process-enforced synthetic network boundary and controlled IPC implemented; real provider egress blocked.**
+TASK 07B.5R2 implemented a real, unprivileged Linux network namespace for a
+synthetic Worker, direct host-connect denial, and a controlled Unix socketpair
+IPC channel to a trusted parent. No real provider was contacted.
+`runtime_allowed` remains `false`.
 
 ## Advisory vs enforced networking
 
@@ -11,9 +12,10 @@ was contacted. `runtime_allowed` remains `false`.
 requested destination is approved. This is a Python-level check that only
 constrains cooperative callers. It is NOT OS enforcement.
 
-**Process network boundary** (`ProcessNetworkBoundary`): Uses Linux network
-namespaces to prevent a restricted process from bypassing the policy. This
-is OS-enforced but not yet fully implemented.
+**Process network boundary**: A real Linux network namespace created with
+`unshare --net` (unprivileged user namespace). The restricted process has only
+`lo` and cannot reach host listeners. There is no `ProcessNetworkBoundary`
+placeholder class; advisory policy and launcher-backed isolation are separate.
 
 A process that does not call the advisory policy is NOT constrained by it.
 Only the process network boundary provides actual isolation.
@@ -112,3 +114,34 @@ Worker from obtaining CAO management authority through network access.
 6. DNS resolution policy (allow only approved provider hostnames).
 7. Connection monitoring and audit logging.
 8. Rate limiting and cost enforcement at the network level.
+
+## Controlled synthetic IPC (TASK 07B.5R2)
+
+A parent process (outside the restricted namespace) and the synthetic Worker
+(inside the namespace) share one Unix socketpair descriptor. The Worker sends
+JSON requests; the parent validates them strictly and, only for the fixed
+approved operation/target, contacts the approved synthetic listener and relays
+the fixed response.
+
+- Allowed operation: `synthetic_probe`
+- Allowed target: `approved_fixture` -> maps to `127.0.0.1:18999`
+- Strict exact schema: `request_id`, `operation`, `target`
+- Extra fields, unknown operations/targets, oversized messages, invalid
+  encoding are rejected.
+- The Worker cannot supply URLs, IPs, ports, paths, commands or executables.
+- No arbitrary relay: the channel is not a general-purpose proxy.
+- Descriptor isolation: only stdin/stdout/stderr plus the one IPC descriptor
+  are inherited; any other inherited descriptor is rejected.
+
+## Direct connection denial
+
+From inside the Worker namespace, direct connections to the approved host-side
+listener, an unapproved host-side listener, a synthetic CAO-management listener,
+and IPv6 endpoints all fail. This does not rely on the Worker calling the
+advisory policy.
+
+## What remains unverified
+
+- Real provider egress and authentication.
+- Real OpenCode process containment.
+- Kernel-level firewall/egress filtering for real providers.

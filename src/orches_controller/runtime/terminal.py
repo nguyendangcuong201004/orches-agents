@@ -231,7 +231,8 @@ def _interpret(report: dict[str, Any], data: dict[str, Any], returncode: int) ->
                 "filesystem_isolation", "network_isolation",
                 "tmux_version", "tmux_backend_init", "tmux_session_create",
                 "tmux_window_create", "tmux_synthetic_terminal", "tmux_ready_marker",
-                "tmux_input_output", "tmux_history_capture", "tmux_session_terminate")
+                "tmux_input_output", "tmux_history_capture", "tmux_session_terminate",
+                "tmux_server_stop")
     if all(checks[key] == "verified" for key in required) and returncode == 0:
         report["status"] = "passed"
         report["blockers"] = []

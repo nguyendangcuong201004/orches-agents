@@ -395,3 +395,10 @@ workflow.
 - Documentation and the doctor must be updated when prerequisites change.
 - A phase is not complete because files exist; its acceptance criteria must be
   verified.
+
+## TASK 07B.5R2 — Real process network isolation and controlled synthetic IPC
+
+**Status: In progress.** Implements a real unprivileged Linux network namespace
+for a synthetic Worker, direct host-connect denial, controlled Unix socketpair
+IPC with strict schema, descriptor isolation, and owned cleanup. Adds
+`network-smoke` command. `runtime_allowed` remains `false`.

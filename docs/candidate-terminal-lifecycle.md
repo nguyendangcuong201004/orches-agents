@@ -111,3 +111,9 @@ because the project source is not mounted inside the chroot.
 
 Next step: separately authorized provider integration with a real model call,
 only after all blockers above are resolved.
+
+## TASK 07B.5R2 tmux readiness correction
+
+A complete successful terminal lifecycle now requires `tmux_server_stop` in
+addition to session termination. Server stop is verified by process and socket
+identity, not solely by the "no server running" text.
