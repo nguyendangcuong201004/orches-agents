@@ -6,6 +6,17 @@ verified and the results are recorded accurately.
 
 Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
+## TASK 07A.2 — Guarded controller admission
+
+**Status:** Offline implementation; runtime integration remains blocked.
+The [controller](controller-architecture.md) validates strict manifests and
+fixed role policy, produces sanitized dry-run decisions and uses mock-only
+approval. It cannot launch agents or prove Reviewer effective isolation.
+The recommended next task is **TASK 07B — Controlled Runtime Integration**,
+only after OS/API isolation or an explicitly approved trusted-local pilot,
+Reviewer isolation/authentication, compatibility and migration prerequisites
+are satisfied. No migration or live provider testing is authorized here.
+
 ## Phase 01 — Foundation
 
 **Status:** Done (verification recorded with the task report).
@@ -163,7 +174,7 @@ decisions are in [compatibility-remediation-plan.md](compatibility-remediation-p
 2. Verify Reviewer runtime MCP isolation and separate-session independence.
 3. Verify the delegation ceiling with the Worker and Reviewer installed.
 
-**Recommended next task:** TASK 07 — Implement Approved Compatibility
+**Historical recommendation:** TASK 07 — Implement Approved Compatibility
 Remediation, only after the operator decides the unresolved security choices.
 
 **Acceptance criteria:**

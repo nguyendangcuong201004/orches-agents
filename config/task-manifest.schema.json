@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orches-agents.invalid/task-manifest-v1.schema.json",
+  "title": "Offline task manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "task_id", "approved_plan_ref", "target_repository",
+    "target_base_revision", "review_revision", "role", "profile",
+    "allowed_file_scope", "required_checks", "provider", "model", "reasoning",
+    "security_profile", "tool_grants", "delegation_grants", "mcp_servers",
+    "plugins", "execution_authorization", "retry_limit", "previous_provider_error"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "task_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "approved_plan_ref": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "target_repository": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "target_base_revision": {"$ref": "#/$defs/revision"},
+    "review_revision": {"anyOf": [{"$ref": "#/$defs/revision"}, {"type": "null"}]},
+    "role": {"enum": ["supervisor", "planner", "worker", "reviewer"]},
+    "profile": {"type": "string"},
+    "allowed_file_scope": {"$ref": "#/$defs/nonemptyStringList"},
+    "required_checks": {"$ref": "#/$defs/nonemptyStringList"},
+    "provider": {"type": "string"},
+    "model": {"type": "string"},
+    "reasoning": {"type": "string"},
+    "security_profile": {"type": ["string", "null"]},
+    "tool_grants": {"$ref": "#/$defs/stringList"},
+    "delegation_grants": {"$ref": "#/$defs/stringList"},
+    "mcp_servers": {"$ref": "#/$defs/stringList"},
+    "plugins": {"$ref": "#/$defs/stringList"},
+    "execution_authorization": {"const": "requested"},
+    "retry_limit": {"type": "integer", "minimum": 0, "maximum": 3},
+    "previous_provider_error": {"enum": ["none", "rate_limit"]}
+  },
+  "$defs": {
+    "revision": {"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"},
+    "stringList": {
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 256}
+    },
+    "nonemptyStringList": {
+      "allOf": [{"$ref": "#/$defs/stringList"}, {"minItems": 1}]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"role": {"const": "reviewer"}}},
+      "then": {"properties": {"review_revision": {"$ref": "#/$defs/revision"}}},
+      "else": {"properties": {"review_revision": {"type": "null"}}}
+    }
+  ]
+}

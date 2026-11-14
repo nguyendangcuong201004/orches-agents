@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "roles": {
+    "supervisor": {
+      "profile": "supervisor_controller",
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "medium",
+      "security_profile": "orches_supervisor",
+      "tool_grants": ["fs_read", "fs_list"],
+      "delegation_grants": ["fs_read", "fs_list"],
+      "mcp_servers": [],
+      "plugins": []
+    },
+    "planner": {
+      "profile": "planner",
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "xhigh",
+      "security_profile": "orches_planner",
+      "tool_grants": ["fs_read", "fs_list"],
+      "delegation_grants": ["fs_read", "fs_list"],
+      "mcp_servers": [],
+      "plugins": []
+    },
+    "worker": {
+      "profile": "worker",
+      "provider": "opencode_cli",
+      "model": "opencode/deepseek-v4.1-flash-free#max",
+      "reasoning": "max",
+      "security_profile": null,
+      "tool_grants": ["fs_*", "execute_bash"],
+      "delegation_grants": ["fs_*", "execute_bash"],
+      "mcp_servers": [],
+      "plugins": []
+    },
+    "reviewer": {
+      "profile": "reviewer",
+      "provider": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "xhigh",
+      "security_profile": "orches_reviewer",
+      "tool_grants": ["fs_read", "fs_list"],
+      "delegation_grants": ["fs_read", "fs_list"],
+      "mcp_servers": [],
+      "plugins": []
+    }
+  }
+}

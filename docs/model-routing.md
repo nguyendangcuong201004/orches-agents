@@ -21,6 +21,11 @@ request. Nothing in TASK 03, TASK 04, or TASK 05 is
 
 ## 1. Active routing
 
+The offline [controller policy](controller-architecture.md) independently pins
+these same model choices and rejects overrides, including paid fallback. This is
+dry-run admission, not runtime enforcement. Its proposed Supervisor profile has
+no direct CAO MCP grant and is not the installed profile in this table.
+
 | Role | Provider | Model | Reasoning effort | Enforcement |
 | --- | --- | --- | --- | --- |
 | Supervisor | Codex CLI | `gpt-6.1-terra` | `medium` | `codexProfile: orches_supervisor` (read-only sandbox, `approval_policy = "never"`) |
