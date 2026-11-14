@@ -1,0 +1,105 @@
+# AGENTS.md
+
+Repository-level instructions for AI coding agents working on `orches-agents`.
+These rules apply to every agent, regardless of provider (Claude Code, Codex,
+OpenCode, or a CAO supervisor/worker).
+
+## Read first
+
+1. Read this file and the relevant document under `docs/`.
+2. Inspect `git status` and existing files before editing.
+3. Run `bash scripts/doctor.sh` when the task depends on the local toolchain.
+4. Treat the files in this repository as user work. Never delete or overwrite
+   unrelated changes.
+
+## Non-negotiable rules
+
+1. **Do not fork or reimplement CAO.** Use documented CAO sessions, profiles,
+   delegation tools, and worktree support. Do not modify CAO's engine or vendor
+   its source into this repository.
+2. **No secrets.** Do not read, print, copy, or commit API keys, tokens,
+   credential files, `.env` files, shell history, or provider auth stores. Do
+   not dump environment variables. If a task seems to require a secret, stop
+   and ask the operator to configure it outside the repository.
+3. **No automatic cloud provisioning.** Do not create cloud resources, connect
+   accounts, change billing, or launch paid AI tasks without explicit operator
+   approval.
+4. **No unrestricted agents.** Do not use `--yolo`, `allowedTools: ["*"]`, or
+   equivalent bypasses unless the operator explicitly requests it for a
+   specific, isolated task. Prefer least-privilege roles and allowlists.
+5. **No automatic merges.** Do not merge pull requests or push to protected
+   branches. Pull-request creation and merge approval are separate, explicit
+   steps.
+6. **Do not commit, push, or open a pull request unless the operator asks.**
+   Phase 01 is repository initialization only. When commits are requested, use
+   a focused message and never commit generated runtime state.
+7. **Stay inside the project for writes.** Read-only environment inspection
+   outside the project is allowed. Do not modify global tool installations,
+   system Python, shell startup files, or provider configuration unless the
+   task explicitly authorizes it.
+8. **Do not invent CLI flags or schemas.** Verify against the installed
+   `--help`, the official CAO documentation, or CAO source. If documentation is
+   unavailable, record the limitation instead of guessing.
+9. **Keep documentation accurate.** If behavior, prerequisites, or architecture
+   changes, update the affected document in the same change.
+10. **Use English** for code, comments, documentation, commit messages, and
+    pull-request descriptions.
+
+## Current phase boundary
+
+Phase 01 created the foundation only:
+
+- Git repository on `main`
+- `README.md`, `AGENTS.md`, and `docs/`
+- `scripts/doctor.sh`
+- `.gitignore`
+
+Do not implement Planner, Worker, Reviewer, orchestration workflows, agent
+profiles, or CAO installation in Phase 01. The next task is **TASK 02 —
+Install and Validate AWS CAO**, to be started only when requested.
+
+## Working conventions
+
+- Prefer small, reviewable changes over broad scaffolds.
+- Keep shell scripts compatible with Bash on WSL2 and avoid new dependencies.
+- Use `#!/usr/bin/env bash` and `set -u`; use `set -euo pipefail` only when the
+  script's error handling is designed for it.
+- Keep provider-specific logic in profiles or clearly named adapters. Do not
+  leak provider flags into provider-neutral orchestration code.
+- Use `main` as the default branch. Work on a feature branch when a task involves
+  code changes; use a Git worktree when parallel agents may edit the repository.
+- Do not add generated lockfiles, caches, logs, or local state to Git.
+
+## CAO-specific guidance
+
+- Agent profiles are Markdown with YAML frontmatter. `name` and `description`
+  are required. Set `provider`, `role`, and an explicit `allowedTools` list
+  deliberately.
+- `role: supervisor` is for orchestration; `role: reviewer` is read-only;
+  worker profiles must not exceed the supervisor's delegation ceiling.
+- The OpenCode provider is experimental in CAO. Verify the installed CAO
+  version and OpenCode CLI generation before relying on it.
+- Codex tool restrictions are prompt-based. For a read-only Reviewer, use a
+  named `codexProfile` with a read-only sandbox and non-interactive approval
+  policy; do not rely on prompt text alone.
+- CAO's HTTP API is local and, by default, unauthenticated. Never expose it to
+  a network interface.
+- Worktree isolation bounds accidental conflicts, not malicious behavior. A
+  worker shell can still access the host and network.
+- Workers must commit their work before their terminal is torn down: CAO's
+  worktree cleanup force-removes uncommitted changes and preserves only
+  committed branches.
+
+## Validation before reporting completion
+
+For documentation-only changes:
+
+```bash
+bash -n scripts/doctor.sh
+bash scripts/doctor.sh
+git status --short
+```
+
+For future code changes, also run the relevant tests, lint, and type checks.
+Report commands run, exit status, and any checks that could not be performed.
+Never claim a check passed when it was skipped or failed.

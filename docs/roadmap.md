@@ -1,0 +1,254 @@
+# Roadmap
+
+Incremental implementation plan. Each phase has an explicit goal, deliverables,
+and acceptance criteria. A phase is complete only when its criteria are
+verified and the results are recorded accurately.
+
+Status values: **Done**, **In progress**, **Planned**, **Blocked**.
+
+## Phase 01 — Foundation
+
+**Status:** Done (verification recorded with the task report).
+
+**Goal:** establish a clean, documented, provider-agnostic repository without
+installing or running any AI orchestration.
+
+**Deliverables:**
+
+- Git repository initialized on `main`.
+- `README.md`, `AGENTS.md`, and `docs/`.
+- `scripts/doctor.sh` read-only diagnostics.
+- `.gitignore` covering secrets, runtime state, caches, and logs.
+- Environment and CAO capability audit.
+
+**Acceptance criteria:**
+
+- [x] Project root is `/home/cuong/projects/orches-agents`.
+- [x] Git repository uses `main` as the default branch.
+- [x] Documentation covers architecture, roadmap, setup, and agent rules.
+- [x] Doctor script passes `bash -n`, runs without modifying the system, and
+      reports PASS/WARN/FAIL with a non-zero exit when a blocker exists.
+- [x] No credentials or secret values are read or written.
+- [x] No packages are installed and no agent sessions are launched.
+- [x] CAO architecture claims are traceable to official documentation or
+      source, with limitations recorded.
+
+**Known outcome:** tmux 3.2a is below CAO's 3.3+ requirement, default Python is
+3.10.12 (mitigated by Python 3.13 and uv), and CAO is not installed. These are
+inputs to Phase 02.
+
+## Phase 02 — Install and Validate AWS CAO
+
+**Status:** Planned. Not started.
+
+**Goal:** install a pinned CAO version in an isolated user-level environment and
+verify it runs locally without launching paid AI tasks.
+
+**Work:**
+
+1. Upgrade tmux to 3.3 or later using a reviewed, reversible method.
+2. Install CAO as a `uv` tool with Python 3.13 (or another verified 3.11+
+   interpreter). Do not change the system-wide Python.
+3. Pin and record the exact CAO version and installation source.
+4. Verify CLI discovery, server startup, health endpoint, and clean shutdown.
+5. Re-run `scripts/doctor.sh` and record remaining warnings.
+6. Document any deviation between the installed version and the audited docs.
+
+**Acceptance criteria:**
+
+- [ ] `tmux -V` reports 3.3 or later.
+- [ ] `cao --help` and `cao-server` resolve to the intended installation.
+- [ ] The installed CAO version is recorded in `docs/setup.md`.
+- [ ] `cao-server` starts locally, `/health` responds on `localhost:9889`, and
+      the server shuts down cleanly.
+- [ ] No provider agent is launched, no account is connected, and no paid AI
+      request is made.
+- [ ] `bash scripts/doctor.sh` has no FAIL results; remaining WARN results are
+      explained.
+- [ ] Provider authentication is still untouched and unexposed.
+
+**Out of scope:** agent profiles, session creation, provider authentication,
+and any coding task.
+
+## Phase 03 — Agent Profiles and Provider Configuration
+
+**Status:** Planned.
+
+**Goal:** define least-privilege profiles for Planner, Worker, and Reviewer and
+validate them with the installed CAO version.
+
+**Work:**
+
+1. Create `profiles/` with Markdown/YAML profiles:
+   - planner: Claude Code, read-only planning policy;
+   - worker: OpenCode, write/test scope, configurable model;
+   - reviewer: Codex, read-only sandbox via `codexProfile`;
+   - supervisor: CAO supervisor role, orchestration only.
+2. Verify required fields, role/tool mappings, and delegation ceilings.
+3. Verify OpenCode's installed generation and model identifiers; configure
+   DeepSeek only if the local provider supports the exact model.
+4. Add a Codex reviewer profile file outside the repository (for example under
+   the Codex home) with a read-only sandbox and non-interactive approval policy.
+5. Document installation commands and any provider-specific limitations.
+
+**Acceptance criteria:**
+
+- [ ] Every profile validates with the installed CAO version.
+- [ ] Supervisor delegation ceiling permits worker/reviewer profiles but not
+      unrestricted tools.
+- [ ] Planner and Reviewer cannot write to the repository by policy.
+- [ ] Reviewer avoids CAO's default `--yolo` and uses a read-only Codex sandbox.
+- [ ] No API keys, tokens, or auth files are committed.
+- [ ] Model/provider identifiers are verified, not guessed.
+- [ ] Profile behavior matrix is documented, including enforcement strength.
+
+**Out of scope:** running real coding tasks.
+
+## Phase 04 — Supervisor / Planner / Worker Orchestration
+
+**Status:** Planned.
+
+**Goal:** execute one small, explicitly authorized task through the complete
+supervisor → planner → worker path.
+
+**Work:**
+
+1. Start `cao-server` and launch the supervisor in this repository.
+2. Give the Planner a bounded requirements document.
+3. Validate the returned plan and task decomposition.
+4. Assign one worker task and collect status, output, and commit evidence.
+5. Record the session, terminal IDs, timings, and outcome.
+6. Verify failure handling for at least one deliberately invalid task input.
+
+**Acceptance criteria:**
+
+- [ ] The supervisor can delegate to the Planner and a Worker using documented
+      CAO tools.
+- [ ] The Worker starts in the expected directory and receives only its scoped
+      task.
+- [ ] Task status transitions are observable and recorded.
+- [ ] A failed or rejected task does not silently proceed.
+- [ ] No automatic commit, push, or merge occurs.
+- [ ] The run record contains no secrets.
+- [ ] The operator explicitly approves any paid provider usage.
+
+**Out of scope:** parallel workers, automated review gates, and pull requests.
+
+## Phase 05 — Git Worktree Isolation and Quality Gates
+
+**Status:** Planned.
+
+**Goal:** run parallel, isolated implementations with deterministic gates and
+bounded retries.
+
+**Work:**
+
+1. Adopt CAO's Phase 1 `use_worktree` support or an equivalent reviewed
+   project wrapper.
+2. Add gate scripts for tests, lint, type checking, and secret scanning,
+   adapted to the actual language/tooling.
+3. Define branch/commit conventions and ensure workers commit before teardown.
+4. Implement a bounded retry loop with escalation.
+5. Verify that `main` remains untouched by workers and that failed worktrees
+   are recoverable.
+
+**Acceptance criteria:**
+
+- [ ] Two workers can edit disjoint scopes in separate worktrees without
+      interfering.
+- [ ] Each worker branch and commit is recorded before teardown.
+- [ ] Uncommitted work is detected and reported before cleanup.
+- [ ] Gates run against the committed revision, not worker claims.
+- [ ] The retry limit is enforced; exhausted retries stop and escalate.
+- [ ] No worker writes to `main`.
+- [ ] Parallel writers with overlapping files are refused or serialized.
+
+**Out of scope:** automated merges and production deployment.
+
+## Phase 06 — Reviewer, Pull Requests, and Human Approval
+
+**Status:** Planned.
+
+**Goal:** add an independent read-only review and a human-controlled merge
+workflow.
+
+**Work:**
+
+1. Generate a review bundle: diff, commits, gate output, task context.
+2. Run the Codex Reviewer with a read-only sandbox.
+3. Define a structured verdict format and map it to run states.
+4. Route findings to the responsible worker within the retry budget.
+5. Prepare a pull request only after the human approves the exact revision.
+6. Require a human merge; record the approval and merge commit.
+
+**Acceptance criteria:**
+
+- [ ] The Reviewer cannot modify files or commit.
+- [ ] A seeded defect is found in a controlled test review.
+- [ ] Reviewer output is treated as untrusted data and validated.
+- [ ] Review failure returns to the correct worker or stops the run.
+- [ ] No pull request is opened without explicit approval.
+- [ ] No merge is performed automatically.
+- [ ] The approval is bound to a specific commit/diff, not a mutable branch.
+
+**Out of scope:** auto-merge, release deployment, and production changes.
+
+## Phase 07 — Observability and Cost Visibility
+
+**Status:** Planned.
+
+**Goal:** make runs auditable and provide honest usage/cost reporting.
+
+**Work:**
+
+1. Implement the run manifest and failure report.
+2. Collect CAO terminal status, snapshots, and logs with redaction.
+3. Add a local run summary view or report command.
+4. Investigate per-provider usage data and label estimates clearly.
+5. Define retention and cleanup rules for local artifacts.
+
+**Acceptance criteria:**
+
+- [ ] Every run has a machine-readable record with task, provider, commit,
+      gate, review, and outcome fields.
+- [ ] Failures point to the failing stage and relevant log excerpt.
+- [ ] Logs and manifests contain no secrets or raw environment values.
+- [ ] Cost figures are either authoritative or explicitly labeled estimates.
+- [ ] Retention behavior is documented and does not delete unmerged work.
+
+**Out of scope:** a hosted dashboard or multi-user telemetry service.
+
+## Phase 08 — Hardening and Operations
+
+**Status:** Planned.
+
+**Goal:** make the workflow safe to operate repeatedly on a shared workstation.
+
+**Work:**
+
+1. Threat-model the host, providers, credentials, and network exposure.
+2. Add OS-level isolation options for workers where feasible.
+3. Add dependency pinning, secret scanning, and supply-chain checks.
+4. Write runbooks for failure recovery, leaked secrets, and stuck sessions.
+5. Add CI for repository checks that do not require paid AI calls.
+6. Review CAO updates against pinned behavior and document migrations.
+
+**Acceptance criteria:**
+
+- [ ] Threat model and mitigations are documented.
+- [ ] Secrets are scanned before commit/push.
+- [ ] A leaked-credential runbook exists and follows rotate-first guidance.
+- [ ] Stuck-session and worktree-recovery procedures are tested.
+- [ ] CI runs deterministic checks without provider credentials.
+- [ ] CAO upgrades are tested before adoption.
+
+## Cross-phase rules
+
+- No phase may enable automatic merging.
+- No phase may expose the CAO API beyond localhost without explicit auth and
+  network controls.
+- No phase may commit credentials or local runtime state.
+- Paid provider usage requires explicit operator authorization.
+- Documentation and the doctor must be updated when prerequisites change.
+- A phase is not complete because files exist; its acceptance criteria must be
+  verified.
