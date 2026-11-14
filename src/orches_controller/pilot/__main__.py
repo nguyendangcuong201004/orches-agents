@@ -1,0 +1,54 @@
+"""CLI for the synthetic pilot; intentionally contains no live launch command."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+
+from .harness import (
+    PilotError,
+    policy,
+    prepare,
+    read_manifest,
+    read_report,
+    readiness,
+    run,
+    save_report,
+    synthetic_authorization,
+)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Synthetic-only local pilot; no AI execution")
+    parser.add_argument("action", choices=("prepare", "manifest", "readiness", "run", "report"))
+    parser.add_argument("--name", required=True, help="new lowercase pilot identifier")
+    parser.add_argument("--mock-approval", action="store_true", help="test-only authorization")
+    args = parser.parse_args()
+    try:
+        if args.action == "prepare":
+            result = prepare(args.name)
+        elif args.action == "report":
+            result = read_report(args.name)
+        else:
+            manifest = read_manifest(args.name)
+            if args.action == "manifest":
+                result = manifest
+            elif args.action == "readiness":
+                result = readiness(args.name, manifest, policy())
+            else:
+                rules = policy()
+                auth = synthetic_authorization(manifest, rules) if args.mock_approval else None
+                result = run(args.name, manifest, rules, auth)
+                save_report(args.name, result)
+        print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+        if args.action == "readiness":
+            return 1  # Live readiness is always blocked in this task.
+        return 1 if result.get("status") in ("rejected", "failed") else 0
+    except (PilotError, OSError, UnicodeError, ValueError, KeyError, TypeError,
+            subprocess.SubprocessError):
+        print('{"reason":"pilot_input_or_operation_error","runtime_allowed":false,"status":"rejected"}')
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,6 +8,11 @@ Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
 ## TASK 07A.2 — Guarded controller admission
 
+**TASK 07A.4 update:** a [synthetic local pilot](local-pilot-runbook.md) prepares
+an isolated disposable test repository and exercises fixed mock stages with
+the existing controller. It is not a live CAO integration; Worker and Reviewer
+isolation, human approval and real runtime readiness remain blocked.
+
 **TASK 07A.3 update:** the offline controller can inspect the pinned candidate
 profile and non-executing command builders with synthetic inputs; the preview
 does not establish effective runtime configuration or authorize a launch. See
