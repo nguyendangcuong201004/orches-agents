@@ -13,6 +13,13 @@ AWS Labs CLI Agent Orchestrator (CAO). The system separates four concerns:
 CAO is an external dependency. This repository consumes its documented
 interfaces; it does not modify or reimplement its engine.
 
+**TASK 07A.2 direction:** the operator-controlled
+[admission controller](controller-architecture.md), not an AI Supervisor with
+direct CAO access, is the intended application entrypoint. Only offline
+dry-run validation exists; there is no live adapter or real approval system.
+The older direct-Supervisor descriptions below record the installed baseline or
+historical proposals, not an authorization or the new trusted execution design.
+
 The components below are the target design. Phase 02 installed the local CAO
 runtime (2.5.3) and a compatible tmux. TASK 03 added the first two agent
 profiles — Codex-based Supervisor and Planner — and moved CAO's data directory
@@ -70,55 +77,14 @@ command must not be used while the pin is in effect.
 ## 3. System context
 
 ```text
-                        +---------------------------+
-                        | Human operator            |
-                        | - provides task brief     |
-                        | - approves merges         |
-                        +-------------+-------------+
-                                      |
-                                      | local CLI / approval
-                                      v
-+-----------------------------------------------------------------------+
-| Workstation (Ubuntu on WSL2), same OS user                            |
-|                                                                       |
-|  +---------------------------+        +----------------------------+  |
-|  | CAO supervisor            |        | cao-server                 |  |
-|  | supervisor.md (Codex)     |<------>| sessions, tmux, status,    |  |
-|  | orchestration policy      |  MCP   | profiles, worktrees        |  |
-|  +------+------+------+------+        +----------------------------+  |
-|         |      |      |                                                |
-| handoff |      |      | assign / send_message                          |
-|         v      v      v                                                |
-|  +-----------+ +-----------+ +-----------+                            |
-|  | Planner   | | Worker A  | | Worker B  |                            |
-|  | Codex     | | OpenCode  | | OpenCode  |                            |
-|  | read-only | | worktree  | | worktree  |                            |
-|  +-----+-----+ +-----+-----+ +-----+-----+                            |
-|        |             |             |                                  |
-|        | plan        | commits     | commits                          |
-|        v             v             v                                  |
-|  +---------------------------------------------------------+          |
-|  | Git repository + per-worker worktrees                   |          |
-|  | main stays operator-controlled; cao/<terminal_id>       |          |
-|  +-----------------------------+---------------------------+          |
-|                                | diff / commits                       |
-|                                v                                      |
-|  +---------------------------+  +----------------------------+        |
-|  | Reviewer (Codex)          |  | Quality gates              |        |
-|  | read-only sandbox         |  | tests, lint, type check    |        |
-|  +-------------+-------------+  +-------------+--------------+        |
-|                |                              |                       |
-|                +--------------+---------------+                       |
-|                               v                                       |
-|                    +------------------------+                         |
-|                    | Human approval gate    |                         |
-|                    | no automatic merge     |                         |
-|                    +-----------+------------+                         |
-|                                |                                      |
-|                                v                                      |
-|                    Git remote / pull request (later phase)             |
-+-----------------------------------------------------------------------+
+Human -> Planner -> approved task manifest -> trusted controller
+      -> future CAO session adapter -> Worker -> independent Reviewer
+      -> human merge approval
 ```
+
+Only the controller's offline simulation exists. Planner and Supervisor may
+propose, but do not authorize actions. A same-user process with direct CAO API
+access can bypass application admission; this diagram is not OS isolation.
 
 ## 4. Component responsibilities
 
@@ -128,11 +94,10 @@ command must not be used while the pin is in effect.
 MCP delegation transport, terminal status, agent-profile installation, and
 Phase 1 worktree provisioning.
 
-**Supervisor policy (this repository):**
+**Historical Supervisor responsibilities (not a trusted launch policy):**
 
 - Decompose the task into independent, bounded work items.
-- Select a provider/profile per work item.
-- Launch workers only when their write scopes do not overlap.
+- Propose a provider/profile and non-overlapping write scopes for review.
 - Track task state and dependencies in a run record.
 - Route review findings back to the responsible worker.
 - Enforce the retry bound and escalate on exhaustion.
@@ -156,12 +121,14 @@ launched by Codex **outside** the sandbox, so `assign`, `handoff`, and
 subprocess could write to `/tmp` and reach `127.0.0.1:9889` while the agent's own
 shell could not. Delegation therefore does not require weakening the sandbox.
 
-Delegation ceiling is expressed by `allowedTools` plus the set of installed
-profiles. CAO 2.5.3 has no `delegateTools` field.
+CAO 2.5.3 has no `delegateTools` field. The installed Supervisor's broad
+server grant is not a safe enforcement mechanism for the new policy. A separate
+uninstalled candidate proposal removes that grant; see
+[controller-architecture.md](controller-architecture.md).
 
 CAO provides scripted and YAML workflows, but its documentation does not
 describe a generic DAG scheduler for arbitrary task dependencies. The
-supervisor remains responsible for the project's task graph and ordering rules.
+future trusted controller would need to enforce task ordering and admission.
 Do not describe CAO as providing capabilities it does not document.
 
 ### 4.2 Planner
@@ -333,6 +300,11 @@ merge decision. The operator is the only actor allowed to approve a merge.
 
 ## 5. Trust boundaries
 
+The table below records the earlier direct-Supervisor model. For the current
+controller trust model and its limitations, use
+[controller-architecture.md](controller-architecture.md); neither direct CAO
+API access nor same-user shell access is contained by application admission.
+
 | Boundary | What crosses it | Required posture |
 | --- | --- | --- |
 | Operator → CAO API | Session creation, prompts, terminal input, approval actions | Localhost only. Default CAO auth is disabled; treat every local caller as an operator. Never bind to a public interface. |
@@ -360,6 +332,10 @@ phase, not a property of Git worktrees.
 
 ## 6. Planned execution lifecycle
 
+The lifecycle below is a historical workflow sketch, not an implemented
+controller workflow. Its Supervisor-initiated steps require redesign through a
+future trusted adapter and separate operator authorization.
+
 These are project-level states, not CAO API enums. CAO itself reports terminal
 states such as `IDLE`, `PROCESSING`, `WAITING_USER_ANSWER`, `COMPLETED`, and
 `ERROR`.
@@ -383,6 +359,9 @@ bounded; when the budget is exhausted, the run stops and escalates to the
 operator.
 
 ## 7. Data flow
+
+The earlier Supervisor-driven flows below are historical design context. The
+current controller accepts data only and provides no live data-flow adapter.
 
 1. The operator writes a task brief and authorizes the run.
 2. The supervisor records the brief, repository, base commit, and constraints.
@@ -452,6 +431,10 @@ Consequences to state plainly:
   between Workers is for correctness and conflict avoidance, not containment.
 
 ## 9. Quality gates and bounded retries
+
+These gates are future requirements, not executed by the offline controller.
+Its manifest checks only named check identifiers and stops on a reported rate
+limit; it cannot observe provider failures or execute checks.
 
 A gate is a command with an explicit working directory, timeout, and expected
 exit status. Gate results are recorded with the run, not inferred from agent

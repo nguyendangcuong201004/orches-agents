@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "task_id": "example-task-001",
+  "approved_plan_ref": "example-plan-001",
+  "target_repository": "/example/project",
+  "target_base_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "review_revision": null,
+  "role": "planner",
+  "profile": "planner",
+  "allowed_file_scope": ["src", "tests"],
+  "required_checks": ["unit-tests", "lint"],
+  "provider": "codex",
+  "model": "gpt-6.1-terra",
+  "reasoning": "xhigh",
+  "security_profile": "orches_planner",
+  "tool_grants": ["fs_read", "fs_list"],
+  "delegation_grants": ["fs_read", "fs_list"],
+  "mcp_servers": [],
+  "plugins": [],
+  "execution_authorization": "requested",
+  "retry_limit": 0,
+  "previous_provider_error": "none"
+}
