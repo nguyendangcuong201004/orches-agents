@@ -84,13 +84,16 @@ TASK 05 configured and installed the independent Codex **Reviewer**
 sandbox was tested without inference. The built command injects no MCP server,
 but inherited Codex or plugin configuration can still supply one; do not claim
 the complete runtime has no MCP access or automatic network access until that
-boundary is independently verified. See `docs/review-contract.md`.
+boundary is independently verified. Do not launch the Reviewer until
+unauthorized capabilities are ruled out. See `docs/review-contract.md` and
+`docs/compatibility-remediation-plan.md`.
 
 Do not install the Worker profile, and do not work around either blocker without
 an explicit operator decision. Do not create orchestration workflows or gate
 scripts without an explicit new task. Do not launch an agent session without
-explicit authorization. The recommended next task is **Resolve CAO/OpenCode
-Compatibility and Runtime Isolation**, only when requested.
+explicit authorization. TASK 06 is a preflight only; its candidate CAO commit
+is not approved or installed. The recommended next task is **TASK 07 — Implement
+Approved Compatibility Remediation**, only after explicit operator decisions.
 
 Operational boundaries for the installed runtime:
 

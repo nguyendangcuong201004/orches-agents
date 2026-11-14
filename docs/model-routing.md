@@ -88,6 +88,11 @@ effective inherited MCP/plugin configuration without exposing credentials.
 The doctor checks repository policy, not runtime launch overrides or inherited
 configuration. See [review-contract.md](review-contract.md).
 
+TASK 06 tested MCP inheritance with a synthetic configuration and selected a
+candidate CAO commit for isolated evaluation. Actual effective Reviewer tools
+remain unknown, so live Reviewer use is blocked. See
+[compatibility-remediation-plan.md](compatibility-remediation-plan.md).
+
 ## 3. Verification performed
 
 All checks below ran on **2026-11-14** against the installed toolchain:
@@ -371,18 +376,13 @@ resulting agent could not be launched anyway. `scripts/doctor.sh` reports both
 blockers as WARN and reports the intentional non-install as WARN, so the state
 is visible rather than silently "green".
 
-**Resolution requires an operator decision**, in preference order:
-
-1. **Upgrade CAO** to a release that contains the v2 `mini --standalone` path
-   (not 2.5.3 or 2.5.4), then re-run this task's checks. This is the only option
-   that fixes both blockers, because it would also let `OPENCODE_CONFIG_DIR`
-   move if upstream adds an override — check that before assuming it.
-2. **Install an OpenCode v1 CLI** for CAO's use, keeping v2 for personal use,
-   and accept that `~/.aws/opencode` remains on 9p with no owner-only mode.
-3. **Continue without OpenCode** and use a Codex-based Worker instead.
-
-Option 3 is the only one that needs no new tooling, but it changes the routing
-decision recorded here.
+**Resolution requires an operator decision.** TASK 06 selected upstream commit
+`f31e6163042f23407c129ddeb9657168878fe31d` for future isolated evaluation.
+It adds v2 support but still hardcodes the OpenCode configuration root; an
+upgrade alone fixes neither runtime isolation nor Reviewer MCP inheritance.
+Alternatives and fail-closed migration gates are documented in
+[compatibility-remediation-plan.md](compatibility-remediation-plan.md). No model
+or provider change is authorized.
 
 ## 6. Rules that keep routing honest
 

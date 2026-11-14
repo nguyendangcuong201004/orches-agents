@@ -437,6 +437,17 @@ configuration before authorizing a session; total delegation and automatic
 network denial remain unverified. The Reviewer contract is documented in
 [review-contract.md](review-contract.md).
 
+### 2.7 TASK 06 preflight
+
+No runtime was upgraded or agent launched. The v2 implementation was traced to
+upstream commit `f31e6163042f23407c129ddeb9657168878fe31d`; it is a candidate
+for later evaluation, not an installed or approved upgrade, and still uses the
+hardcoded OpenCode root. A synthetic Codex MCP test confirmed that an empty map
+does not clear a base server. Actual effective Reviewer MCP capabilities were
+not inspected because diagnostics may expose sensitive configuration.
+Reviewer live use remains blocked. Isolation options and a reversible migration
+plan are in [compatibility-remediation-plan.md](compatibility-remediation-plan.md).
+
 ## 3. Start, stop, and access
 
 All CAO commands must resolve the pinned runtime directory. Wrap them:

@@ -149,14 +149,22 @@ and Reviewer and validate them with the installed CAO version.
 - The [review contract](review-contract.md) binds verdicts to immutable
   revisions. Runtime independence and inherited MCP restrictions remain untested.
 
+**TASK 06 — Compatibility and security preflight:** identified upstream v2
+commit `f31e6163042f23407c129ddeb9657168878fe31d` for future evaluation;
+it does not fix the hardcoded config root. Synthetic Codex tests confirmed
+MCP inheritance. No upgrade, agent session or inference was performed.
+Reviewer live use remains blocked. The options, migration gates and unresolved
+decisions are in [compatibility-remediation-plan.md](compatibility-remediation-plan.md).
+
 **Remaining work:**
 
-1. Resolve the two OpenCode blockers with an operator decision — upgrade CAO to
-   a release with the v2 `mini --standalone` path, install an OpenCode v1 CLI
-   for CAO's use, or switch the Worker to a Codex provider with a read-only
-   sandbox. See [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+1. Obtain operator approval and resolve both OpenCode blockers without changing
+   the free model pin. Evaluate the candidate and runtime isolation separately.
 2. Verify Reviewer runtime MCP isolation and separate-session independence.
 3. Verify the delegation ceiling with the Worker and Reviewer installed.
+
+**Recommended next task:** TASK 07 — Implement Approved Compatibility
+Remediation, only after the operator decides the unresolved security choices.
 
 **Acceptance criteria:**
 

@@ -170,8 +170,9 @@ Do not describe CAO as providing capabilities it does not document.
 
 **Implemented in TASK 03:** `profiles/planner.md`. It declares `role: planner`, a
 project-defined role mapped in CAO settings to `["fs_read", "fs_list"]`. It
-declares no `mcpServers`, so it receives no CAO orchestration tools and cannot
-delegate, create terminals, or send messages.
+declares no `mcpServers`, so CAO does not explicitly configure orchestration
+tools for it. Inherited Codex or plugin tools are not ruled out; absence from
+the profile alone does not prove it cannot delegate.
 
 **Responsibilities:**
 
@@ -296,8 +297,9 @@ defaults with `fs_read` and `fs_list` and declares no MCP servers. CAO's Codex
 allowlist is prompt-based, and inherited Codex MCP servers or CAO plugins may
 still be delivered outside the agent shell sandbox. An empty MCP map does not
 remove inherited servers. Complete MCP and automatic-network denial is not
-verified; inspect the effective runtime configuration before authorizing a
-session. See [review-contract.md](review-contract.md).
+verified. **Do not launch the Reviewer** until unauthorized capabilities are
+ruled out. See [compatibility-remediation-plan.md](compatibility-remediation-plan.md)
+and [review-contract.md](review-contract.md).
 
 ### 4.5 Git integration layer
 
@@ -500,7 +502,7 @@ capabilities, while provider details live in agent profiles and thin adapters.
 | Role | Provider (current or planned) | Enforcement notes |
 | --- | --- | --- |
 | Supervisor | Codex (`codex`) — implemented | `codexProfile: orches_supervisor` keeps `sandbox_mode = "read-only"` and `approval_policy = "never"`. Delegation uses `@cao-mcp-server`, which Codex launches outside the sandbox. Any `"*"` in `allowedTools` forces `--yolo` and discards the profile. |
-| Planner | Codex (`codex`) — implemented | `codexProfile: orches_planner`, same sandbox floor, and **no** `mcpServers`, so the Planner has no delegation tools at all. |
+| Planner | Codex (`codex`) — implemented | `codexProfile: orches_planner`, same sandbox floor, no profile-declared `mcpServers`; inherited tools are not ruled out. |
 | Worker | OpenCode (`opencode_cli`) — profile written, not installed | Experimental CAO provider; permissions are install-time; MCP grants are per server, so a Worker cannot hold `send_message` without also holding `assign`; no runtime `--yolo` widening; no filesystem sandbox. |
 | Reviewer | Codex (`codex`) — installed | Own `orches_reviewer` layer; shell sandbox tested, inherited MCP configuration not ruled out. |
 | Planner (alternative) | Claude Code (`claude_code`) — not active | CAO offers hard tool enforcement and a `plan` permission mode. Documented as a future option only; it is not part of the current configuration. |
@@ -568,6 +570,9 @@ Still unresolved:
   root off the 9p mount. Both block the Worker. Resolution needs an operator
   decision; see
   [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+  TASK 06 selected a source commit for evaluation, not deployment; it still
+  hardcodes the config root. See
+  [compatibility-remediation-plan.md](compatibility-remediation-plan.md).
 - How the Worker should fail when the free tier is rate-limited without any
   possibility of a paid fallback. The intended behavior is "stop and preserve
   state", but it is untested because no Worker has run.
