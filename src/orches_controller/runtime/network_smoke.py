@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import errno
+import signal
 import socket
 import subprocess
 import threading
@@ -11,12 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from ..isolation.launcher import ENV as HOST_ENV
-from ..isolation.launcher import PYTHON, UNSHARE, _stop
+from ..isolation.launcher import PYTHON, UNSHARE
 from ..pilot import harness
 from . import contract, identity, layout, network, startup
 
 CHILD = Path(__file__).with_name("sandbox_network.py")
 HOST_TIMEOUT_SECONDS = 120
+CLEANUP_GRACE_SECONDS = 8.0
 APPROVED_PORT = 18999
 UNAPPROVED_PORT = 18998
 CAO_PORT = 19889
@@ -37,14 +40,19 @@ def _result(status: str) -> dict[str, Any]:
     }
 
 
-def _ports_closed(ports: tuple[int, ...]) -> bool:
+def _ports_closed(ports: tuple[int, ...], deadline: float | None = None) -> bool:
     """Return True when no TCP listener accepts on any synthetic port."""
     for port in ports:
+        remaining = 0.5 if deadline is None else min(0.5, deadline - time.monotonic())
+        if remaining <= 0:
+            return False
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            with socket.create_connection(("127.0.0.1", port), timeout=remaining):
                 return False
-        except OSError:
-            continue
+        except OSError as exc:
+            if exc.errno == errno.ECONNREFUSED:
+                continue
+            return False
     return True
 
 
@@ -98,10 +106,7 @@ class _ListenerThread(threading.Thread):
 
     def stop(self) -> None:
         self._stop_event.set()
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+        self.sock.close()
 
 
 def network_smoke(name: str) -> dict[str, Any]:
@@ -122,6 +127,10 @@ def network_smoke(name: str) -> dict[str, Any]:
         return report
 
     evaluation_deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
+    def check_deadline() -> None:
+        if time.monotonic() >= evaluation_deadline:
+            raise TimeoutError("evaluation deadline")
+
     listeners: list[_ListenerThread] = []
     pairs: list[tuple[socket.socket, socket.socket]] = []
     threads: list[threading.Thread] = []
@@ -133,8 +142,8 @@ def network_smoke(name: str) -> dict[str, Any]:
         try:
             while not framed.failed and time.monotonic() < evaluation_deadline:
                 network.handle_ipc_connection(parent_end, approved_listener=("127.0.0.1", APPROVED_PORT),
-                                              timeout=min(5.0, max(0.0, evaluation_deadline - time.monotonic())),
-                                              framed=framed)
+                                              timeout=5.0, framed=framed,
+                                              evaluation_deadline=evaluation_deadline)
         finally:
             parent_end.close()
             done.set()
@@ -144,21 +153,27 @@ def network_smoke(name: str) -> dict[str, Any]:
         for port, response in ((APPROVED_PORT, b"SYNTHETIC_IPC_OK\n"),
                                (UNAPPROVED_PORT, b"UNAPPROVED\n"),
                                (CAO_PORT, b"CAO_LIKE\n")):
+            check_deadline()
             listener = _ListenerThread(port, response)
             listeners.append(listener)
+            check_deadline()
             listener.start()
+        check_deadline()
         if root.exists():
             report["blockers"] = ["sandbox_root_not_pristine"]
             return report
         root.mkdir(mode=0o700)
         root_owned = True
+        check_deadline()
         for _ in range(7):
+            check_deadline()
             pair = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
             pairs.append(pair)
             done = threading.Event()
             ipc_thread_done.append(done)
             thread = threading.Thread(target=ipc_loop, args=(pair[0], done), daemon=True)
             threads.append(thread)
+            check_deadline()
             thread.start()
         if time.monotonic() >= evaluation_deadline:
             report["status"] = "timeout"
@@ -176,6 +191,7 @@ def network_smoke(name: str) -> dict[str, Any]:
             "cao_port": CAO_PORT,
         }
         report["candidate_started"] = True
+        check_deadline()
         proc = subprocess.Popen(
             [UNSHARE, "--user", "--map-root-user", "--mount", "--net", "--pid",
              "--fork", "--kill-child=KILL", PYTHON, "-I", "-B", str(CHILD)],
@@ -183,6 +199,7 @@ def network_smoke(name: str) -> dict[str, Any]:
             text=True, env=HOST_ENV, cwd=str(directory), close_fds=True,
             pass_fds=tuple(fd_numbers), start_new_session=True,
         )
+        check_deadline()
         for _, child_end in pairs:
             child_end.close()
         try:
@@ -197,11 +214,11 @@ def network_smoke(name: str) -> dict[str, Any]:
             report["blockers"] = ["interrupted"]
             return report
         report["candidate_started"] = False
+        check_deadline()
         try:
             data = json.loads(stdout.strip().splitlines()[-1] if stdout.strip() else "")
         except (ValueError, IndexError):
             data = {}
-        report["cleanup"] = "verified" if proc.returncode == 0 else "failed"
         report["evidence"] = {
             "ipc_denials": data.get("ipc_denials"),
             "ipc_response": data.get("ipc_response"),
@@ -249,12 +266,17 @@ def network_smoke(name: str) -> dict[str, Any]:
         required = ("namespace_support", "network_namespace", "loopback_only",
                     "egress_blocked", "direct_host_connect_denial", "descriptor_isolation",
                     "approved_synthetic_ipc", "unauthorized_ipc_denial")
+        check_deadline()
         if all(checks[k] == "verified" for k in required) and proc.returncode == 0:
             report["status"] = "pending_cleanup"
             report["blockers"] = []
         else:
             report["status"] = "blocked"
             report["blockers"] = sorted(k for k in required if checks[k] != "verified") or ["sandbox_evidence_incomplete"]
+        return report
+    except TimeoutError:
+        report["status"] = "timeout"
+        report["blockers"] = ["network_test_host_timeout"]
         return report
     except (OSError, ValueError, subprocess.SubprocessError, TypeError, KeyError, RuntimeError):
         report["status"] = "isolation_setup_failed"
@@ -263,24 +285,31 @@ def network_smoke(name: str) -> dict[str, Any]:
         return report
     finally:
         cleanup_errors = False
+        cleanup_reasons: list[str] = []
+        cleanup_deadline = time.monotonic() + CLEANUP_GRACE_SECONDS
         if proc is not None and proc.poll() is None:
             try:
-                if not _stop(proc):
-                    cleanup_errors = True
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate(timeout=max(0, cleanup_deadline - time.monotonic()))
+            except ProcessLookupError:
+                pass
             except (OSError, subprocess.SubprocessError):
                 cleanup_errors = True
+                cleanup_reasons.append("process_group_stop_failed")
         report["candidate_started"] = proc is not None and proc.poll() is None
         for parent_end, child_end in pairs:
             try:
                 parent_end.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTCONN, errno.EBADF):
+                    cleanup_errors = True
+                    cleanup_reasons.append("parent_socket_shutdown_failed")
             for end in (parent_end, child_end):
                 try:
                     end.close()
                 except OSError:
                     cleanup_errors = True
-        cleanup_deadline = time.monotonic() + 8.0
+                    cleanup_reasons.append("socket_endpoint_close_failed")
         for thread in threads:
             if thread.ident is not None:
                 thread.join(timeout=max(0, cleanup_deadline - time.monotonic()))
@@ -289,6 +318,7 @@ def network_smoke(name: str) -> dict[str, Any]:
                 t.stop()
             except OSError:
                 cleanup_errors = True
+                cleanup_reasons.append("listener_socket_close_failed")
         for t in listeners:
             if t.ident is not None:
                 t.join(timeout=max(0, cleanup_deadline - time.monotonic()))
@@ -304,7 +334,7 @@ def network_smoke(name: str) -> dict[str, Any]:
         # listeners stopped, and no surviving evaluation-owned sockets.
         listener_stopped = all(not t.is_alive() for t in listeners)
         listeners_closed = all(t.sock.fileno() == -1 for t in listeners)
-        sockets_gone = _ports_closed(tuple(t.port for t in listeners))
+        sockets_gone = _ports_closed(tuple(t.port for t in listeners), cleanup_deadline)
         endpoints_closed = all(end.fileno() == -1 for pair in pairs for end in pair)
         group_gone = proc is None or _process_group_gone(proc.pid)
         if report.get("evidence") is None:
@@ -318,8 +348,12 @@ def network_smoke(name: str) -> dict[str, Any]:
                 "listener_threads_stopped": listener_stopped,
                 "listener_sockets_closed": listeners_closed,
                 "ports_closed": sockets_gone,
-                "sandbox_root_removed": not root_owned or not root.exists(),
+                 "sandbox_root_removed": not root_owned or not root.exists(),
             }
+        for key, value in report["evidence"]["cleanup"].items():
+            if not value:
+                cleanup_reasons.append(key + "_unverified")
+        report["evidence"]["cleanup_failures"] = sorted(set(cleanup_reasons))
         if (not cleanup_errors and listener_stopped and sockets_gone
                 and all(not t.is_alive() and (t.ident is None or done.is_set())
                         for t, done in zip(threads, ipc_thread_done))
@@ -335,6 +369,7 @@ def network_smoke(name: str) -> dict[str, Any]:
             report["cleanup"] = "failed"
             report["status"] = "cleanup_failed"
             report["blockers"].append("process_cleanup")
+            report["blockers"].extend(sorted(set(cleanup_reasons)))
         try:
             with (directory / "logs/network-smoke.json").open("x", encoding="utf-8") as stream:
                 stream.write(json.dumps(report, sort_keys=True) + "\n")

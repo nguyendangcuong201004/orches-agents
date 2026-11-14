@@ -247,102 +247,77 @@ def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float, *, deadli
     return b"".join(chunks)
 
 
+def _send_response(conn: socket.socket, response: dict[str, Any], deadline: float) -> None:
+    """Send one bounded response without extending its absolute deadline."""
+    encoded = (json.dumps(response) + "\n").encode("utf-8")
+    if len(encoded) > IPC_MAX_RESPONSE_BYTES:
+        raise IpcProtocolError("oversized_response")
+    view = memoryview(encoded)
+    while view:
+        try:
+            conn.settimeout(_remaining(deadline))
+            sent = conn.send(view)
+        except socket.timeout as exc:
+            raise IpcProtocolError("timeout") from exc
+        except OSError as exc:
+            raise IpcProtocolError("interrupted_connection") from exc
+        if not sent:
+            raise IpcProtocolError("interrupted_connection")
+        view = view[sent:]
+
+
 def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, int],
                           timeout: float = IPC_TIMEOUT_SECONDS,
-                          framed: FramedConnection | None = None) -> None:
+                          framed: FramedConnection | None = None,
+                          evaluation_deadline: float | None = None) -> str | None:
     if framed is not None and framed.failed:
-        return
+        return "connection_closed"
     deadline = time.monotonic() + timeout
-    conn.settimeout(timeout)
+    if evaluation_deadline is not None:
+        deadline = min(deadline, evaluation_deadline)
+    reader = framed if framed is not None else FramedConnection(conn)
     request_id: str | None = None
-    try:
-        raw = (framed.recv_frame(deadline) if framed is not None
-               else FramedConnection(conn).recv_frame(deadline))
-    except IpcProtocolError as exc:
-        if framed is not None and exc.code not in ("unknown_operation", "unknown_target"):
-            framed.failed = True
-        response = {"status": "rejected", "error": exc.code}
+
+    def reply(response: dict[str, Any], *, fatal: bool = False) -> str | None:
+        if fatal:
+            reader.failed = True
         try:
-            conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
-        except OSError:
-            pass
-        return
+            _send_response(conn, response, deadline)
+        except IpcProtocolError as exc:
+            reader.failed = True
+            return exc.code
+        return None
+
+    try:
+        raw = reader.recv_frame(deadline)
+    except IpcProtocolError as exc:
+        return reply({"status": "rejected", "error": exc.code}, fatal=True) or exc.code
     request_id = _extract_request_id(raw)
     try:
         request = validate_ipc_request(raw)
     except IpcProtocolError as exc:
-        if framed is not None and exc.code not in ("unknown_operation", "unknown_target"):
-            framed.failed = True
         response = {"status": "rejected", "error": exc.code}
-        if request_id is not None:
+        if request_id is not None and len(request_id) <= 128:
             response["request_id"] = request_id
-        try:
-            conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
-        except OSError:
-            pass
-        return
+        return reply(response, fatal=exc.code not in ("unknown_operation", "unknown_target")) or exc.code
     request_id = request["request_id"]
     endpoint = approved_listener if request["target"] == "approved_fixture" else None
     if endpoint is None:
-        response = {"request_id": request_id, "status": "rejected", "error": "unknown_target"}
-        try:
-            conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
-        except OSError:
-            pass
-        return
+        return reply({"request_id": request_id, "status": "rejected", "error": "unknown_target"}) or "unknown_target"
     try:
-        upstream = socket.create_connection(endpoint, timeout=_remaining(deadline))
-    except IpcProtocolError:
-        if framed is not None:
-            framed.failed = True
-        return
-    except (OSError, TimeoutError) as exc:
-        if framed is not None:
-            framed.failed = True
-        response = {"request_id": request_id, "status": "rejected",
-                    "error": "timeout" if isinstance(exc, TimeoutError) else "endpoint_unreachable"}
-        try:
-            conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
-        except OSError:
-            pass
-        return
-    try:
-        upstream.settimeout(_remaining(deadline))
-        upstream.sendall(b"synthetic_probe\n")
-        data = _recv_bounded(upstream, IPC_MAX_RESPONSE_BYTES, timeout, deadline=deadline)
-    except IpcProtocolError as exc:
-        if framed is not None:
-            framed.failed = True
-        response = {"request_id": request_id, "status": "rejected", "error": exc.code}
-        try:
-            conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
-        except OSError:
-            pass
-        return
-    except (OSError, TimeoutError) as exc:
-        if framed is not None:
-            framed.failed = True
-        response = {"request_id": request_id, "status": "rejected",
-                    "error": "timeout" if isinstance(exc, TimeoutError) else "endpoint_unreachable"}
-        try:
-            conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
-        except OSError:
-            pass
-        return
-    finally:
-        upstream.close()
+        with socket.create_connection(endpoint, timeout=_remaining(deadline)) as upstream:
+            upstream.settimeout(_remaining(deadline))
+            upstream.sendall(b"synthetic_probe\n")
+            data = _recv_bounded(upstream, IPC_MAX_RESPONSE_BYTES, timeout, deadline=deadline)
+    except (IpcProtocolError, OSError) as exc:
+        code = (exc.code if isinstance(exc, IpcProtocolError) else
+                "timeout" if isinstance(exc, TimeoutError) else "endpoint_unreachable")
+        return reply({"request_id": request_id, "status": "rejected", "error": code}, fatal=True) or code
     text = data.decode("utf-8", "replace").strip()
     response = {"request_id": request_id, "status": "ok", "response": text}
-    encoded = (json.dumps(response) + "\n").encode("utf-8")
-    if len(encoded) > IPC_MAX_RESPONSE_BYTES:
-        response = {"request_id": request_id, "status": "rejected", "error": "oversized_response"}
-        encoded = (json.dumps(response) + "\n").encode("utf-8")
-    try:
-        conn.settimeout(_remaining(deadline))
-        conn.sendall(encoded)
-    except (OSError, IpcProtocolError):
-        if framed is not None:
-            framed.failed = True
+    if len((json.dumps(response) + "\n").encode("utf-8")) > IPC_MAX_RESPONSE_BYTES:
+        return reply({"request_id": request_id, "status": "rejected", "error": "oversized_response"}, fatal=True) or "oversized_response"
+    return reply(response)
 
 
 IPC_ERROR_CATEGORIES = {

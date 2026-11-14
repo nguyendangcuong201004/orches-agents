@@ -22,25 +22,20 @@ Only the process network boundary provides actual isolation.
 
 ## Selected network architecture
 
-The boundary uses a **policy-enforced allowlist** model:
-
-- Each runtime component (Worker, Reviewer) gets its own `NetworkBoundary`
-  instance with an explicit allowlist of `(host, port)` tuples.
-- All destinations not in the allowlist are denied and logged.
-- IPv6 is denied by default (no IPv6 endpoints in allowlists).
-- CAO management ports (9889, 19889) are always denied.
-- No DNS resolution is performed; hostnames are matched literally.
-- No redirects are followed; each connection is evaluated independently.
-- No connection reuse across different destinations.
+The synthetic Worker runs in a separate Linux network namespace. Its only
+approved forwarding path is a fixed parent-owned IPC operation targeting a
+synthetic listener. The separate advisory policy is not enforcement for
+arbitrary processes. Real Worker and Reviewer provider networking is not
+implemented or authorized.
 
 ## Trust boundaries
 
 | Component | Network access | CAO API access |
 | --- | --- | --- |
 | CAO server | Loopback only (protected) | N/A (it IS the API) |
-| Worker | Allowlisted endpoints only | **Denied** |
-| Reviewer | Allowlisted endpoints only | **Denied** |
-| Controller | None (orchestration only) | Read-only assessment |
+| Synthetic Worker | Direct host connections denied; fixed synthetic IPC | Direct host connection denied |
+| Real Worker / Reviewer | Not established | Not established |
+| Controller | Host networking for fixed synthetic listeners | No CAO access needed for this test |
 
 ## Synthetic endpoint verification
 
@@ -59,9 +54,8 @@ Tests verify:
 
 ## CAO API denial
 
-The Worker's `NetworkBoundary` never includes CAO management ports (9889, 19889).
-Any attempt to connect to these ports is denied and logged. This prevents the
-Worker from obtaining CAO management authority through network access.
+The synthetic namespace test checks direct denial of a host-side CAO-like
+listener. It does not establish a real Worker's complete CAO authority boundary.
 
 ## DNS, IPv6 and redirect behavior
 
@@ -80,7 +74,8 @@ Worker from obtaining CAO management authority through network access.
 - No TLS interception or credential-bearing proxy is implemented.
 - No DNS resolution or hostname verification.
 - No connection pooling or keep-alive.
-- The boundary is a Python-level policy check, not a kernel-level firewall.
+- The synthetic network namespace is kernel enforced; the separate Python
+  advisory policy is not. No production firewall or provider proxy is provided.
 - A real provider integration would need a proper egress proxy (e.g., Squid,
   Envoy) with TLS termination and credential injection.
 
@@ -97,12 +92,11 @@ Worker from obtaining CAO management authority through network access.
 
 ## Residual risks
 
-- The Python-level policy check can be bypassed by a process that doesn't
-  use the `NetworkBoundary` class.
+- The Python-level advisory policy can be bypassed by a process that doesn't
+  use it; the synthetic namespace boundary does not rely on that policy.
 - No kernel-level firewall (iptables/nftables) is configured.
 - No seccomp or cgroup restrictions on socket creation.
-- The unprivileged namespace provides process isolation but not full
-  network isolation at the kernel level.
+- The namespace test does not establish production provider isolation.
 
 ## Exact missing prerequisites for real inference
 
@@ -206,6 +200,27 @@ The synthetic IPC channel is a parent-owned Unix socketpair for fixed synthetic
 JSON requests. It is not an HTTP/HTTPS proxy and cannot carry OpenCode's real
 provider transport without a separate adapter. No credential-bearing proxy is
 implemented. Real provider networking remains blocked.
+
+## TASK 07B.6R6 deadline and cleanup scope
+
+The controller creates an absolute monotonic deadline before allocation and
+caps parent IPC transactions by it. The child maintains independent
+send/receive deadlines; no cryptographically trusted shared per-request grant
+is claimed. The parent uses the same remaining budget for frame receipt,
+synthetic forwarding and every response, including rejections. Partial sends
+and fragmented receives do not reset the deadline. A response that cannot be
+sent before expiry is not reported as delivered, and the connection is
+poisoned. Timeout and interrupted transport are distinct.
+
+Cleanup uses one eight-second grace deadline for process and thread waits and
+port probes. It verifies owned process-group absence, thread termination,
+descriptor closure, ports and root removal before calculating a passing status.
+Failed cleanup or evidence persistence blocks success. Thread and process
+diagnostics are not proof of cleanup when the diagnostic itself fails.
+Synchronous setup, OS close, process launch and filesystem operations cannot
+be preempted by this Python deadline, so a hard wall-clock upper bound for every
+operation is not established. No production real-provider timeout enforcement
+is claimed.
 
 OpenCode 2.3.0 requires provider authentication and HTTPS transport that the
 current controlled IPC boundary does not provide. A future adapter must bind

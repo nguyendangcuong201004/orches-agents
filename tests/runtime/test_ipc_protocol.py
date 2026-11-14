@@ -417,13 +417,14 @@ class HandleConnectionTests(unittest.TestCase):
     def test_timeout_is_explicit(self):
         server, client = socket.socketpair()
         try:
-            thread, result = self._run_handler(
-                server, approved_listener=("127.0.0.1", 1), timeout=0.2)
-            reply = self._recv_line(client)
-            thread.join(timeout=2)
-            self.assertEqual(reply["status"], "rejected")
-            self.assertEqual(reply["error"], "timeout")
-            self.assertEqual(network.classify_ipc_error(reply["error"]), "timeout")
+            channel = network.FramedConnection(server)
+            result = network.handle_ipc_connection(
+                server, approved_listener=("127.0.0.1", 1), timeout=0.1, framed=channel)
+            self.assertEqual(result, "timeout")
+            self.assertTrue(channel.failed)
+            client.settimeout(0.05)
+            with self.assertRaises(socket.timeout):
+                client.recv(4096)
         finally:
             server.close()
             client.close()
@@ -465,6 +466,113 @@ class ListenerTests(unittest.TestCase):
         listener.join(timeout=2)
         self.assertFalse(listener.is_alive())
         self.assertEqual(listener.sock.fileno(), -1)
+
+
+class DeadlineBehaviorTests(unittest.TestCase):
+    def test_partial_response_send_does_not_reset_deadline(self):
+        class SlowSocket:
+            def settimeout(self, timeout):
+                self.timeout = timeout
+            def send(self, data):
+                time.sleep(min(0.03, self.timeout))
+                return 1
+        start = time.monotonic()
+        with self.assertRaises(network.IpcProtocolError) as caught:
+            network._send_response(SlowSocket(), {"status": "rejected"}, start + 0.09)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertLess(time.monotonic() - start, 0.4)
+
+    def test_blocked_rejection_send_times_out_and_poisons(self):
+        server, client = socket.socketpair()
+        try:
+            server.setblocking(False)
+            while True:
+                try:
+                    server.send(b"x" * 4096)
+                except BlockingIOError:
+                    break
+            channel = network.FramedConnection(server)
+            client.sendall(b'{"request_id":"r","operation":"bad","target":"approved_fixture"}\n')
+            start = time.monotonic()
+            result = network.handle_ipc_connection(
+                server, approved_listener=("127.0.0.1", 1), timeout=0.1, framed=channel)
+            self.assertEqual(result, "timeout")
+            self.assertTrue(channel.failed)
+            self.assertLess(time.monotonic() - start, 0.6)
+        finally:
+            server.close()
+            client.close()
+
+    def test_send_transport_failure_is_not_timeout(self):
+        server, client = socket.socketpair()
+        client.close()
+        try:
+            with self.assertRaises(network.IpcProtocolError) as caught:
+                network._send_response(server, {"status": "rejected"}, time.monotonic() + 1)
+            self.assertEqual(caught.exception.code, "interrupted_connection")
+        finally:
+            server.close()
+
+    def test_upstream_partial_progress_cannot_extend_controller_deadline(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        server, client = socket.socketpair()
+        stop = threading.Event()
+        def upstream():
+            try:
+                conn, _ = listener.accept()
+                with conn:
+                    conn.recv(4096)
+                    while not stop.wait(0.03):
+                        conn.sendall(b"x")
+            except OSError:
+                pass
+        thread = threading.Thread(target=upstream)
+        thread.start()
+        try:
+            client.sendall(b'{"request_id":"r","operation":"synthetic_probe","target":"approved_fixture"}\n')
+            channel = network.FramedConnection(server)
+            start = time.monotonic()
+            result = network.handle_ipc_connection(
+                server, approved_listener=listener.getsockname(), timeout=2,
+                evaluation_deadline=start + 0.15, framed=channel)
+            self.assertEqual(result, "timeout")
+            self.assertTrue(channel.failed)
+            self.assertLess(time.monotonic() - start, 0.6)
+        finally:
+            stop.set()
+            server.close()
+            client.close()
+            listener.close()
+            thread.join(timeout=1)
+            self.assertFalse(thread.is_alive())
+
+    def test_fragmented_upstream_within_deadline(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        server, client = socket.socketpair()
+        def upstream():
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(4096)
+                conn.sendall(b"SYNTHETIC_")
+                time.sleep(0.02)
+                conn.sendall(b"IPC_OK\n")
+        thread = threading.Thread(target=upstream)
+        thread.start()
+        try:
+            client.sendall(b'{"request_id":"r","operation":"synthetic_probe","target":"approved_fixture"}\n')
+            self.assertIsNone(network.handle_ipc_connection(
+                server, approved_listener=listener.getsockname(), timeout=1))
+            self.assertEqual(HandleConnectionTests._recv_line(client)["response"], "SYNTHETIC_IPC_OK")
+        finally:
+            server.close()
+            client.close()
+            listener.close()
+            thread.join(timeout=1)
+            self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":
