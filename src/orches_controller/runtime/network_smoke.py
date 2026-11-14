@@ -126,59 +126,14 @@ def network_smoke(name: str) -> dict[str, Any]:
     # socketpair for IPC
     parent_end, child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
     ipc_thread_done = threading.Event()
-    ipc_results: dict[str, Any] = {}
-
-    def ipc_service():
-        parent_end.settimeout(1.0)
-        while True:
-            try:
-                conn, _ = None, None
-                # socketpair is already connected; use parent_end directly
-                break
-            except Exception:
-                break
-        # Handle requests sequentially on parent_end until EOF
-        try:
-            while True:
-                try:
-                    network.handle_ipc_connection(parent_end, approved_listener=(("127.0.0.1", APPROVED_PORT)), timeout=5.0)
-                    # handle_ipc_connection returns after one request; loop for next
-                except Exception:
-                    break
-                # peek for more data? If client closed, recv returns b''
-                parent_end.settimeout(0.5)
-                try:
-                    data = parent_end.recv(1, socket.MSG_PEEK)
-                except socket.timeout:
-                    continue
-                except OSError:
-                    break
-                if not data:
-                    break
-        except Exception:
-            pass
-        ipc_thread_done.set()
-
-    # Actually handle_ipc_connection reads one request then returns. But it calls recv internally.
-    # We'll run a loop in thread.
     def ipc_loop():
-        while True:
-            # Check if child process exited? We'll just loop with timeout
-            try:
-                network.handle_ipc_connection(parent_end, approved_listener=("127.0.0.1", APPROVED_PORT), timeout=5.0)
-            except Exception:
-                break
-            # After handling, peek
-            try:
-                parent_end.settimeout(0.2)
-                peek = parent_end.recv(1, socket.MSG_PEEK)
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            if not peek:
-                break
-        ipc_thread_done.set()
+        framed = network.FramedConnection(parent_end)
+        try:
+            while not framed.failed:
+                network.handle_ipc_connection(parent_end, approved_listener=("127.0.0.1", APPROVED_PORT),
+                                              timeout=5.0, framed=framed)
+        finally:
+            ipc_thread_done.set()
 
     thread = threading.Thread(target=ipc_loop, daemon=True)
     thread.start()
@@ -325,6 +280,7 @@ def network_smoke(name: str) -> dict[str, Any]:
                 stream.write(json.dumps(report, sort_keys=True) + "\n")
         except OSError:
             report["blockers"].append("sanitized_report_write_failed")
+            report["status"] = "blocked"
 
 
 # expose child path for tests

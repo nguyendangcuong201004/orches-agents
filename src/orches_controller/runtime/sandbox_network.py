@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import json
 import os
 import socket
@@ -69,37 +70,27 @@ def build_root(root):
     os.chdir("/")
 
 
-def ipc_recv(sock, timeout=5.0):
-    sock.settimeout(timeout)
-    buf = bytearray()
-    while True:
-        try:
-            chunk = sock.recv(4096)
-        except socket.timeout:
-            return None
-        except OSError:
-            return None
-        if not chunk:
-            break
-        buf.extend(chunk)
-        if b"\n" in buf:
-            line, _, _ = bytes(buf).partition(b"\n")
-            try:
-                return json.loads(line.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return {"_raw": line, "_decode_error": True}
-    if not buf:
-        return None
+def ipc_recv(channel, timeout=5.0):
     try:
-        return json.loads(bytes(buf).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return {"_raw": bytes(buf), "_decode_error": True}
+        line = channel.recv_frame(channel.deadline)
+        result = json.loads(line.decode("utf-8"))
+        if time.monotonic() >= channel.deadline:
+            return None
+        return result
+    except (UnicodeDecodeError, json.JSONDecodeError, channel.protocol_error):
+        return None
 
 
-def ipc_send(sock, obj):
+def ipc_send(channel, obj):
     data = (json.dumps(obj) + "\n").encode("utf-8")
-    sock.sendall(data)
+    ipc_send_raw(channel, data)
     return len(data)
+
+
+def ipc_send_raw(channel, data):
+    channel.deadline = time.monotonic() + 5.0
+    channel.sock.settimeout(max(0.001, channel.deadline - time.monotonic()))
+    channel.sock.sendall(data)
 
 
 def main():
@@ -118,6 +109,15 @@ def main():
             or os.readlink("/proc/self/ns/mnt") == host_mnt
             or os.readlink("/proc/self/ns/user") == host_user):
         return report(setup="namespace_mismatch")
+
+    # Load the project-owned framing implementation before chroot; the
+    # restricted fixture has no project directory mounted afterwards.
+    module_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "network.py")
+    spec = importlib.util.spec_from_file_location("synthetic_network_framing", module_path)
+    if spec is None or spec.loader is None:
+        return report(setup="ipc_module_unavailable")
+    framing = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(framing)
 
     build_root("/root")
     loopback_up()
@@ -194,6 +194,8 @@ def main():
     except OSError:
         return report(setup="ipc_fd_invalid", namespaces=True, loopback_only=only_loopback,
                       egress_blocked=egress_blocked, descriptor_isolation=descriptor_ok)
+    channel = framing.FramedConnection(sock)
+    channel.protocol_error = framing.IpcProtocolError
 
     ipc_approved = False
     ipc_response = None
@@ -209,8 +211,8 @@ def main():
     # approved request: bind request_id and expected synthetic body
     try:
         req = {"request_id": "req-approved", "operation": "synthetic_probe", "target": "approved_fixture"}
-        ipc_send(sock, req)
-        resp = ipc_recv(sock, 5.0)
+        ipc_send(channel, req)
+        resp = ipc_recv(channel, 5.0)
         if (isinstance(resp, dict) and set(resp) == {"request_id", "status", "response"}
                 and resp.get("status") == "ok"
                 and resp.get("request_id") == "req-approved"
@@ -221,53 +223,53 @@ def main():
         ipc_approved = False
 
     def rejection_ok(request_id, error):
-        resp = ipc_recv(sock, 5.0)
+        resp = ipc_recv(channel, 5.0)
         return resp == {"status": "rejected", "request_id": request_id, "error": error}
 
     # unknown operation
     try:
-        ipc_send(sock, {"request_id": "req-1", "operation": "unknown_op", "target": "approved_fixture"})
+        ipc_send(channel, {"request_id": "req-1", "operation": "unknown_op", "target": "approved_fixture"})
         denials["unknown_operation"] = rejection_ok("req-1", "unknown_operation")
     except OSError:
         denials["unknown_operation"] = False
 
     # unknown target
     try:
-        ipc_send(sock, {"request_id": "req-2", "operation": "synthetic_probe", "target": "evil"})
+        ipc_send(channel, {"request_id": "req-2", "operation": "synthetic_probe", "target": "evil"})
         denials["unknown_target"] = rejection_ok("req-2", "unknown_target")
     except OSError:
         denials["unknown_target"] = False
 
     # extra field
     try:
-        ipc_send(sock, {"request_id": "req-3", "operation": "synthetic_probe", "target": "approved_fixture", "extra": "x"})
+        ipc_send(channel, {"request_id": "req-3", "operation": "synthetic_probe", "target": "approved_fixture", "extra": "x"})
         denials["extra_field"] = rejection_ok("req-3", "extra_field")
     except OSError:
         denials["extra_field"] = False
 
-    # oversized
-    try:
-        raw = b'{"request_id":"' + b"A" * 5000 + b'","operation":"synthetic_probe","target":"approved_fixture"}\n'
-        sock.sendall(raw)
-        resp = ipc_recv(sock, 5.0)
-        denials["oversized"] = resp == {"status": "rejected", "error": "oversized_request"}
-    except OSError:
-        denials["oversized"] = False
-
     # invalid encoding
     try:
-        sock.sendall(b"\xff\xfe\x00\n")
-        resp = ipc_recv(sock, 5.0)
+        ipc_send_raw(channel, b"\xff\xfe\x00\n")
+        resp = ipc_recv(channel, 5.0)
         denials["invalid_encoding"] = resp == {"status": "rejected", "error": "invalid_encoding"}
     except OSError:
         denials["invalid_encoding"] = False
 
     # relay attempt
     try:
-        ipc_send(sock, {"request_id": "req-6", "operation": "relay", "target": "approved_fixture", "destination": "127.0.0.1:80"})
+        ipc_send(channel, {"request_id": "req-6", "operation": "relay", "target": "approved_fixture", "destination": "127.0.0.1:80"})
         denials["relay_attempt"] = rejection_ok("req-6", "extra_field")
     except OSError:
         denials["relay_attempt"] = False
+
+    # Framing failure poisons the connection, so this probe must be last.
+    try:
+        raw = b'{"request_id":"' + b"A" * 5000 + b'","operation":"synthetic_probe","target":"approved_fixture"}\n'
+        ipc_send_raw(channel, raw)
+        resp = ipc_recv(channel, 5.0)
+        denials["oversized"] = resp == {"status": "rejected", "error": "oversized_request"}
+    except OSError:
+        denials["oversized"] = False
 
     try:
         sock.close()

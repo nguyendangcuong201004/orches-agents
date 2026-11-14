@@ -154,6 +154,55 @@ def _remaining(deadline: float) -> float:
     return remaining
 
 
+class FramedConnection:
+    """Connection-scoped bounded receive state for newline-delimited frames.
+
+    The owner closes the socket. A framing or transport failure poisons this
+    reader, so a partial or oversized frame cannot be reused as a new message.
+    """
+
+    def __init__(self, sock: socket.socket, max_frame: int = IPC_MAX_REQUEST_BYTES,
+                 max_buffer: int = IPC_MAX_REQUEST_BYTES * 2 + 2):
+        if max_frame <= 0 or max_buffer < max_frame + 1:
+            raise ValueError("invalid framing limits")
+        self.sock = sock
+        self.max_frame = max_frame
+        self.max_buffer = max_buffer
+        self.buffer = bytearray()
+        self.failed = False
+
+    def recv_frame(self, deadline: float) -> bytes:
+        if self.failed:
+            raise IpcProtocolError("connection_closed")
+        try:
+            while True:
+                _remaining(deadline)
+                delimiter = self.buffer.find(b"\n")
+                if delimiter >= 0:
+                    if delimiter > self.max_frame:
+                        raise IpcProtocolError("oversized_request")
+                    frame = bytes(self.buffer[:delimiter])
+                    del self.buffer[:delimiter + 1]
+                    return frame
+                if len(self.buffer) > self.max_frame:
+                    raise IpcProtocolError("oversized_request")
+                self.sock.settimeout(_remaining(deadline))
+                try:
+                    data = self.sock.recv(min(4096, self.max_buffer + 1 - len(self.buffer)))
+                except socket.timeout as exc:
+                    raise IpcProtocolError("timeout") from exc
+                except OSError as exc:
+                    raise IpcProtocolError("interrupted_connection") from exc
+                if not data:
+                    raise IpcProtocolError("premature_eof" if self.buffer else "connection_closed")
+                self.buffer.extend(data)
+                if len(self.buffer) > self.max_buffer:
+                    raise IpcProtocolError("protocol_error")
+        except IpcProtocolError:
+            self.failed = True
+            raise
+
+
 def _read_until_newline(conn: socket.socket, max_bytes: int, deadline: float | None = None) -> bytes:
     buf = bytearray()
     hard_limit = max_bytes + 65536
@@ -210,12 +259,15 @@ def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float, *, deadli
     return b"".join(chunks)
 
 
-def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, int], timeout: float = IPC_TIMEOUT_SECONDS) -> None:
+def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, int],
+                          timeout: float = IPC_TIMEOUT_SECONDS,
+                          framed: FramedConnection | None = None) -> None:
     deadline = time.monotonic() + timeout
     conn.settimeout(timeout)
     request_id: str | None = None
     try:
-        raw = _read_until_newline(conn, IPC_MAX_REQUEST_BYTES, deadline)
+        raw = (framed.recv_frame(deadline) if framed is not None
+               else _read_until_newline(conn, IPC_MAX_REQUEST_BYTES, deadline))
     except IpcProtocolError as exc:
         response = {"status": "rejected", "error": exc.code}
         try:

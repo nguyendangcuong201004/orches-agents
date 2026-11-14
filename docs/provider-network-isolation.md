@@ -148,19 +148,15 @@ advisory policy.
 
 ## TASK 07B.6 OpenCode transport gap
 
-TASK 07B.6 remains partial. The current framing code rejects multiple frames
-received together, but does not reliably reject pipelining split across
-separate receives. Its timeout is per socket operation rather than an absolute
-message deadline. Do not treat it as a hardened production IPC boundary.
-The synthetic Worker checks explicit rejection replies and the expected
-success body; response validation and transport failure classification are not
-yet consistently integrated into both sides of the production protocol.
-
-TASK 07B.6R adds monotonic deadlines to parent request and upstream reads.
-The existing synthetic workflow still reuses one socket for multiple requests,
-so it is not yet a single-transaction protocol: delayed pipelining is not
-reliably rejected, and end-to-end deadline and classification guarantees
-remain incomplete. No production IPC integrity claim is made.
+TASK 07B.6R2 adds a bounded connection-scoped newline frame buffer to the
+synthetic parent and child. Frames arriving together are retained in order;
+oversized or incomplete frames poison the reader. The namespace smoke sends
+its oversized probe last. Parent and child use monotonic deadlines, but they
+start them independently, not as a single end-to-end transaction deadline.
+Malformed JSON handling, complete child-side error classification, and
+cleanup ownership are not yet proven fail-closed. The older one-shot handler
+remains for compatibility. Do not treat this as a hardened production IPC
+boundary or a real provider transport.
 
 The synthetic IPC channel is a parent-owned Unix socketpair for fixed synthetic
 JSON requests. It is not an HTTP/HTTPS proxy and cannot carry OpenCode's real

@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 
-from orches_controller.runtime import network
+from orches_controller.runtime import network, sandbox_network
 
 
 class FramingTests(unittest.TestCase):
@@ -16,6 +16,60 @@ class FramingTests(unittest.TestCase):
     def _read(self, conn: socket.socket, timeout: float = 5.0) -> bytes:
         conn.settimeout(timeout)
         return network._read_until_newline(conn, network.IPC_MAX_REQUEST_BYTES)
+
+    def test_buffered_frames_preserved_in_order(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        reader = network.FramedConnection(server)
+        client.sendall(b'{"a":1}\n{"b":2}\n')
+        self.assertEqual(reader.recv_frame(time.monotonic() + 1), b'{"a":1}')
+        self.assertEqual(reader.recv_frame(time.monotonic() + 1), b'{"b":2}')
+
+    def test_buffered_fragmented_frames(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        reader = network.FramedConnection(server)
+        client.sendall(b"one\npar")
+        self.assertEqual(reader.recv_frame(time.monotonic() + 1), b"one")
+        client.sendall(b"tial\nthree\n")
+        self.assertEqual(reader.recv_frame(time.monotonic() + 1), b"partial")
+        self.assertEqual(reader.recv_frame(time.monotonic() + 1), b"three")
+
+    def test_buffered_oversize_poisoned(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        reader = network.FramedConnection(server, max_frame=8, max_buffer=18)
+        client.sendall(b"123456789\nok\n")
+        with self.assertRaises(network.IpcProtocolError) as caught:
+            reader.recv_frame(time.monotonic() + 1)
+        self.assertEqual(caught.exception.code, "oversized_request")
+        with self.assertRaises(network.IpcProtocolError) as caught:
+            reader.recv_frame(time.monotonic() + 1)
+        self.assertEqual(caught.exception.code, "connection_closed")
+
+    def test_child_reads_coalesced_responses_without_discarding(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        channel = network.FramedConnection(client)
+        channel.protocol_error = network.IpcProtocolError
+        channel.deadline = time.monotonic() + 1
+        server.sendall(b'{"request_id":"one"}\n{"request_id":"two"}\n')
+        self.assertEqual(sandbox_network.ipc_recv(channel), {"request_id": "one"})
+        self.assertEqual(sandbox_network.ipc_recv(channel), {"request_id": "two"})
+
+    def test_child_response_timeout_is_not_a_rejection(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        channel = network.FramedConnection(client)
+        channel.protocol_error = network.IpcProtocolError
+        channel.deadline = time.monotonic() + 0.05
+        self.assertIsNone(sandbox_network.ipc_recv(channel))
+        self.assertTrue(channel.failed)
 
     def test_slow_fragmentation_does_not_extend_deadline(self):
         server, client = socket.socketpair()
