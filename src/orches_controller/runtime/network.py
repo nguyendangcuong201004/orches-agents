@@ -224,39 +224,6 @@ class FramedConnection:
             raise
 
 
-def _read_until_newline(conn: socket.socket, max_bytes: int, deadline: float | None = None) -> bytes:
-    buf = bytearray()
-    hard_limit = max_bytes + 65536
-    if deadline is None and conn.gettimeout() is not None:
-        deadline = time.monotonic() + conn.gettimeout()
-    while True:
-        try:
-            if deadline is not None:
-                conn.settimeout(_remaining(deadline))
-            chunk = conn.recv(4096)
-        except socket.timeout as exc:
-            raise IpcProtocolError("timeout") from exc
-        except OSError as exc:
-            raise IpcProtocolError("interrupted_connection") from exc
-        if not chunk:
-            if not buf:
-                raise IpcProtocolError("connection_closed")
-            if len(buf) > max_bytes:
-                raise IpcProtocolError("oversized_request")
-            raise IpcProtocolError("premature_eof")
-        buf.extend(chunk)
-        if b"\n" in buf:
-            line, _, rest = bytes(buf).partition(b"\n")
-            if rest:
-                raise IpcProtocolError("protocol_error")
-            if len(line) > max_bytes:
-                raise IpcProtocolError("oversized_request")
-            return line
-        if len(buf) > hard_limit:
-            raise IpcProtocolError("protocol_error")
-    raise IpcProtocolError("premature_eof")
-
-
 def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float, *, deadline: float | None = None) -> bytes:
     deadline = deadline if deadline is not None else time.monotonic() + timeout
     chunks: list[bytes] = []

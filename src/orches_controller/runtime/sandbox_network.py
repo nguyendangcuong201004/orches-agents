@@ -136,7 +136,7 @@ def main():
     host_net = config["host_net"]
     host_mnt = config["host_mnt"]
     host_user = config["host_user"]
-    ipc_fd = config["ipc_fd"]
+    ipc_fds = config["ipc_fds"]
     approved_port = config["approved_port"]
     unapproved_port = config["unapproved_port"]
     cao_port = config["cao_port"]
@@ -174,7 +174,7 @@ def main():
         egress_blocked = True
 
     # descriptor isolation: allowed fds are 0,1,2,ipc_fd
-    allowed_fds = {0, 1, 2, ipc_fd}
+    allowed_fds = {0, 1, 2, *ipc_fds}
     descriptor_ok = True
     found_fds = []
     fd_targets = {}
@@ -226,12 +226,9 @@ def main():
     except OSError:
         ipv6_denied = True
 
-    # IPC via inherited descriptor
-    try:
-        sock = socket.fromfd(ipc_fd, socket.AF_UNIX, socket.SOCK_STREAM)
-    except OSError:
-        return report(setup="ipc_fd_invalid", namespaces=True, loopback_only=only_loopback,
-                      egress_blocked=egress_blocked, descriptor_isolation=descriptor_ok)
+    # Own the inherited descriptors directly; no duplicates survive closure.
+    sockets = [socket.socket(fileno=fd) for fd in ipc_fds]
+    sock = sockets[0]
     channel = framing.FramedConnection(sock)
     channel.protocol_error = framing.IpcProtocolError
 
@@ -240,10 +237,7 @@ def main():
     denials = {
         "unknown_operation": False,
         "unknown_target": False,
-        "extra_field": False,
-        "oversized": False,
-        "invalid_encoding": False,
-        "relay_attempt": False,
+        "recoverable_reuse": False,
     }
 
     # approved request: bind request_id and expected synthetic body
@@ -276,41 +270,59 @@ def main():
     except (OSError, framing.IpcProtocolError):
         denials["unknown_target"] = False
 
-    # extra field
     try:
-        ipc_send(channel, {"request_id": "req-3", "operation": "synthetic_probe", "target": "approved_fixture", "extra": "x"})
-        denials["extra_field"] = rejection_ok("req-3", "extra_field")
+        ipc_send(channel, {"request_id": "after-policy", "operation": "synthetic_probe",
+                           "target": "approved_fixture"})
+        category, _ = ipc_recv_bound(channel, framing, "after-policy",
+                                     expected_response="SYNTHETIC_IPC_OK")
+        denials["recoverable_reuse"] = category == "ok"
     except (OSError, framing.IpcProtocolError):
-        denials["extra_field"] = False
+        denials["recoverable_reuse"] = False
 
-    # invalid encoding
-    try:
-        ipc_send_raw(channel, b"\xff\xfe\x00\n")
-        resp = ipc_recv(channel, 5.0)
-        denials["invalid_encoding"] = resp == {"status": "rejected", "error": "invalid_encoding"}
-    except (OSError, framing.IpcProtocolError):
-        denials["invalid_encoding"] = False
-
-    # relay attempt
-    try:
-        ipc_send(channel, {"request_id": "req-6", "operation": "relay", "target": "approved_fixture", "destination": "127.0.0.1:80"})
-        denials["relay_attempt"] = rejection_ok("req-6", "extra_field")
-    except (OSError, framing.IpcProtocolError):
-        denials["relay_attempt"] = False
-
-    # Framing failure poisons the connection, so this probe must be last.
-    try:
-        raw = b'{"request_id":"' + b"A" * 5000 + b'","operation":"synthetic_probe","target":"approved_fixture"}\n'
-        ipc_send_raw(channel, raw)
-        resp = ipc_recv(channel, 5.0)
-        denials["oversized"] = resp == {"status": "rejected", "error": "oversized_request"}
-    except (OSError, framing.IpcProtocolError):
-        denials["oversized"] = False
-
-    try:
+    valid = b'{"request_id":"must-not-run","operation":"synthetic_probe","target":"approved_fixture"}\n'
+    cases = (
+        ("invalid_utf8", b"\xff\n", "invalid_encoding", False),
+        ("invalid_json", b"{broken}\n", "invalid_encoding", False),
+        ("invalid_schema", b'{"request_id":"bad","operation":1,"target":"approved_fixture"}\n', "invalid_schema", False),
+        ("extra_field", b'{"request_id":"bad","operation":"synthetic_probe","target":"approved_fixture","extra":1}\n', "extra_field", False),
+        ("oversized", b"x" * 4097 + b"\n", "oversized_request", False),
+        ("invalid_framing", b'{"partial":', "premature_eof", True),
+    )
+    for fatal_sock, (name, raw, error, eof) in zip(sockets[1:], cases):
+        fatal_sock.settimeout(5)
+        try:
+            fatal_sock.sendall(raw if eof else raw + valid)
+            if eof:
+                fatal_sock.shutdown(socket.SHUT_WR)
+                try:
+                    fatal_sock.sendall(valid)
+                except OSError:
+                    pass
+                else:
+                    continue
+            received = bytearray()
+            while True:
+                try:
+                    chunk = fatal_sock.recv(4096)
+                except ConnectionResetError:
+                    break
+                if not chunk:
+                    break
+                received.extend(chunk)
+                if len(received) > framing.IPC_MAX_RESPONSE_BYTES:
+                    break
+            lines = bytes(received).splitlines()
+            if len(lines) == 1:
+                response = json.loads(lines[0].decode("utf-8"))
+                denials[name] = (response.get("status") == "rejected"
+                                 and response.get("error") == error
+                                 and response.get("request_id") != "must-not-run")
+            else:
+                denials[name] = False
+        except (OSError, ValueError):
+            denials[name] = False
+    for sock in sockets:
         sock.close()
-    except OSError:
-        pass
 
     return report(
         setup="ok",

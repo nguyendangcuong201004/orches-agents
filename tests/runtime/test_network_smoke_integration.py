@@ -47,6 +47,12 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
         for dimension in required:
             self.assertEqual(result["checks"][dimension], "verified", dimension)
         self.assertTrue(all(result["evidence"]["cleanup"].values()))
+        self.assertEqual(set(result["evidence"]["ipc_denials"]), {
+            "unknown_operation", "unknown_target", "recoverable_reuse", "invalid_utf8",
+            "invalid_json", "invalid_schema", "extra_field", "oversized", "invalid_framing",
+        })
+        self.assertTrue(all(result["evidence"]["ipc_denials"].values()))
+        self.assertEqual(result["evidence"]["approved_forwarded_count"], 2)
         evidence = layout._root_path(self.name) / "logs" / "network-smoke.json"
         self.assertEqual(json.loads(evidence.read_text()), result)
 
@@ -72,6 +78,69 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
             result = network_smoke.network_smoke(self.name)
         self.assertEqual(result["status"], "blocked")
         self.assertIn("sanitized_report_write_failed", result["blockers"])
+
+    def test_listener_bind_failures_release_previously_owned_sockets(self):
+        original = network_smoke.network.synthetic_listener
+        for fail_at in (1, 2, 3):
+            with self.subTest(fail_at=fail_at):
+                created = []
+                def bind(port, response=b"OK\n"):
+                    if len(created) + 1 == fail_at:
+                        raise OSError("injected bind failure")
+                    sock = original(port, response)
+                    created.append(sock)
+                    return sock
+                with patch.object(network_smoke.network, "synthetic_listener", side_effect=bind):
+                    result = network_smoke.network_smoke(self.name)
+                self.assertNotEqual(result["status"], "passed")
+                self.assertTrue(all(sock.fileno() == -1 for sock in created))
+                # Each smoke persists once; use a fresh evaluation for the next case.
+                self.name += "a"
+                layout.prepare(self.name)
+
+    def test_socketpair_failure_releases_listeners_and_root(self):
+        with patch.object(network_smoke.socket, "socketpair", side_effect=OSError("injected")):
+            result = network_smoke.network_smoke(self.name)
+        self.assertNotEqual(result["status"], "passed")
+        self.assertTrue(result["evidence"]["cleanup"]["listener_sockets_closed"])
+        self.assertTrue(result["evidence"]["cleanup"]["listener_threads_stopped"])
+        self.assertTrue(result["evidence"]["cleanup"]["sandbox_root_removed"])
+
+    def test_ipc_thread_start_failure_closes_owned_endpoints(self):
+        original = network_smoke.threading.Thread.start
+        def start(thread):
+            if not isinstance(thread, network_smoke._ListenerThread):
+                raise RuntimeError("injected")
+            return original(thread)
+        with patch.object(network_smoke.threading.Thread, "start", start):
+            result = network_smoke.network_smoke(self.name)
+        self.assertNotEqual(result["status"], "passed")
+        self.assertTrue(result["evidence"]["cleanup"]["socketpair_endpoints_closed"])
+        self.assertTrue(result["evidence"]["cleanup"]["listener_threads_stopped"])
+
+    def test_namespace_launch_failure_releases_resources(self):
+        with patch.object(network_smoke.subprocess, "Popen", side_effect=OSError("injected")):
+            result = network_smoke.network_smoke(self.name)
+        self.assertNotEqual(result["status"], "passed")
+        cleanup = result["evidence"]["cleanup"]
+        for key in ("ipc_thread_stopped", "socketpair_endpoints_closed",
+                    "listener_threads_stopped", "listener_sockets_closed", "sandbox_root_removed"):
+            self.assertTrue(cleanup[key], key)
+
+    def test_expired_evaluation_deadline_prevents_child_launch(self):
+        with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0), \
+             patch.object(network_smoke.subprocess, "Popen") as launch:
+            result = network_smoke.network_smoke(self.name)
+        launch.assert_not_called()
+        self.assertEqual(result["status"], "timeout")
+        self.assertTrue(result["evidence"]["cleanup"]["socketpair_endpoints_closed"])
+        self.assertTrue(result["evidence"]["cleanup"]["listener_threads_stopped"])
+
+    def test_listener_thread_start_failure_releases_socket(self):
+        with patch.object(network_smoke._ListenerThread, "start", side_effect=RuntimeError("injected")):
+            result = network_smoke.network_smoke(self.name)
+        self.assertNotEqual(result["status"], "passed")
+        self.assertTrue(result["evidence"]["cleanup"]["listener_sockets_closed"])
 
 
 if __name__ == "__main__":

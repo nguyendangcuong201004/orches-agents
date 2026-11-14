@@ -13,10 +13,6 @@ from orches_controller.runtime import network, network_smoke, sandbox_network
 class FramingTests(unittest.TestCase):
     """Actual framed message parsing over a real Unix socketpair."""
 
-    def _read(self, conn: socket.socket, timeout: float = 5.0) -> bytes:
-        conn.settimeout(timeout)
-        return network._read_until_newline(conn, network.IPC_MAX_REQUEST_BYTES)
-
     def test_buffered_frames_preserved_in_order(self):
         server, client = socket.socketpair()
         self.addCleanup(server.close)
@@ -147,7 +143,7 @@ class FramingTests(unittest.TestCase):
         start = time.monotonic()
         try:
             with self.assertRaises(network.IpcProtocolError) as caught:
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
+                network.FramedConnection(server).recv_frame(start + 0.16)
             self.assertEqual(caught.exception.code, "timeout")
             self.assertLess(time.monotonic() - start, 0.5)
         finally:
@@ -164,21 +160,10 @@ class FramingTests(unittest.TestCase):
             # A short pause proves the reader waits for the rest of the frame.
             timer = threading.Timer(0.1, client.sendall, args=(second,))
             timer.start()
-            self.assertEqual(network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES),
+            self.assertEqual(network.FramedConnection(server).recv_frame(time.monotonic() + 1),
                              b'{"request_id": "req-1", "operation": "synthetic_probe", '
                              b'"target": "approved_fixture"}')
             timer.cancel()
-        finally:
-            server.close()
-            client.close()
-
-    def test_two_frames_in_one_recv_rejected(self):
-        server, client = socket.socketpair()
-        try:
-            client.sendall(b'{"a":1}\n{"b":2}\n')
-            with self.assertRaises(network.IpcProtocolError) as caught:
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
-            self.assertEqual(caught.exception.code, "protocol_error")
         finally:
             server.close()
             client.close()
@@ -188,19 +173,19 @@ class FramingTests(unittest.TestCase):
         try:
             client.sendall(b"A" * (network.IPC_MAX_REQUEST_BYTES + 1) + b"\n")
             with self.assertRaises(network.IpcProtocolError) as caught:
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
+                network.FramedConnection(server).recv_frame(time.monotonic() + 1)
             self.assertEqual(caught.exception.code, "oversized_request")
         finally:
             server.close()
             client.close()
 
-    def test_hard_frame_limit_is_protocol_error(self):
+    def test_hard_frame_limit_is_rejected(self):
         server, client = socket.socketpair()
         try:
             client.sendall(b"A" * (network.IPC_MAX_REQUEST_BYTES + 65537))
             with self.assertRaises(network.IpcProtocolError) as caught:
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
-            self.assertEqual(caught.exception.code, "protocol_error")
+                network.FramedConnection(server).recv_frame(time.monotonic() + 1)
+            self.assertEqual(caught.exception.code, "oversized_request")
         finally:
             server.close()
             client.close()
@@ -211,7 +196,7 @@ class FramingTests(unittest.TestCase):
             client.sendall(b'{"request_id":"r","operation":"synthetic_probe"')
             client.close()
             with self.assertRaises(network.IpcProtocolError) as caught:
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
+                network.FramedConnection(server).recv_frame(time.monotonic() + 1)
             self.assertEqual(caught.exception.code, "premature_eof")
         finally:
             server.close()
@@ -221,7 +206,7 @@ class FramingTests(unittest.TestCase):
         client.close()
         try:
             with self.assertRaises(network.IpcProtocolError) as caught:
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
+                network.FramedConnection(server).recv_frame(time.monotonic() + 1)
             self.assertEqual(caught.exception.code, "connection_closed")
         finally:
             server.close()
@@ -231,7 +216,7 @@ class FramingTests(unittest.TestCase):
         try:
             server.settimeout(0.1)
             with self.assertRaises(network.IpcProtocolError) as caught:
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
+                network.FramedConnection(server).recv_frame(time.monotonic() + 0.1)
             self.assertEqual(caught.exception.code, "timeout")
             self.assertEqual(network.classify_ipc_error(caught.exception.code), "timeout")
         finally:
@@ -244,7 +229,7 @@ class FramingTests(unittest.TestCase):
         client.close()
         try:
             with self.assertRaises(network.IpcProtocolError):
-                network._read_until_newline(server, network.IPC_MAX_REQUEST_BYTES)
+                network.FramedConnection(server).recv_frame(time.monotonic() + 1)
         finally:
             server.close()
 

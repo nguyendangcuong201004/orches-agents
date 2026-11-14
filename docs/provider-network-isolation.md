@@ -118,7 +118,7 @@ Worker from obtaining CAO management authority through network access.
 ## Controlled synthetic IPC (TASK 07B.5R2)
 
 A parent process (outside the restricted namespace) and the synthetic Worker
-(inside the namespace) share one Unix socketpair descriptor. The Worker sends
+(inside the namespace) share seven fixed Unix socketpair descriptors. The Worker sends
 JSON requests; the parent validates them strictly and, only for the fixed
 approved operation/target, contacts the approved synthetic listener and relays
 the fixed response.
@@ -130,8 +130,8 @@ the fixed response.
   encoding are rejected.
 - The Worker cannot supply URLs, IPs, ports, paths, commands or executables.
 - No arbitrary relay: the channel is not a general-purpose proxy.
-- Descriptor isolation: only stdin/stdout/stderr plus the one IPC descriptor
-  are inherited; any other inherited descriptor is rejected.
+- Descriptor isolation: only stdin/stdout/stderr plus the seven fixed IPC
+  descriptors are inherited; any other inherited descriptor is rejected.
 
 ## Direct connection denial
 
@@ -154,8 +154,8 @@ oversized or incomplete frames poison the reader. The namespace smoke sends
 its oversized probe last. Parent and child use monotonic deadlines, but they
 start them independently, not as a single end-to-end transaction deadline.
 Malformed JSON handling, complete child-side error classification, and
-cleanup ownership are not yet proven fail-closed. The older one-shot handler
-remains for compatibility. Do not treat this as a hardened production IPC
+cleanup ownership were not yet proven fail-closed. The older one-shot handler
+remained at that stage. Do not treat this as a hardened production IPC
 boundary or a real provider transport.
 
 TASK 07B.6R3 keeps a child transaction deadline unchanged across sends and
@@ -174,10 +174,33 @@ TASK 07B.6R4 is **partial**: malformed request schemas, extra fields and
 encoding errors poison a shared parent reader, and only valid unknown
 operations and targets are policy rejections. Unknown response reason codes
 are invalid. The listener's thread stop event no longer shadows Thread's
-internal stop method. The namespace fixture still needs separate connections
-for fatal scenarios, and early setup ownership and the controller-wide absolute
-deadline still need remediation. The legacy one-shot reader and its tests
-remain. These changes are not final IPC acceptance evidence.
+internal stop method. At that stage the fixture still needed separate
+connections, early setup ownership and an absolute evaluation deadline;
+the legacy one-shot reader and its tests remained. Those changes did not
+constitute final IPC acceptance evidence.
+
+TASK 07B.6R5 uses one connection for approved and recoverable requests and a
+separate connection for each fatal encoding, JSON, schema, extra-field,
+oversized and incomplete-frame scenario. Each fatal probe attempts a later
+request on that same connection; the parent closes the poisoned endpoint. The
+approved synthetic listener must observe exactly two requests. The legacy
+one-shot newline reader has been removed.
+
+The controller now sets a monotonic absolute evaluation deadline before
+allocating the listeners. Child communication and each parent IPC receive
+are capped by the remaining budget. Parent and child transaction deadlines
+are still independently established; there is no parent-issued common
+transaction grant. Error-response sending after an upstream failure is not
+yet demonstrated to fit within the remaining evaluation budget. Cleanup has
+separate bounded waits, not a guarantee that every operating-system cleanup
+operation completes by the evaluation deadline.
+
+Listener, socketpair and thread creation are tracked incrementally. The
+namespace tests exercise bind, socketpair, IPC-thread-start and launch
+failures, and a successful smoke records owned endpoint, thread, process
+group and root cleanup. This is **partial**, not final IPC certification:
+additional timeout, failed-close and failed-thread-shutdown tests and
+complete deadline enforcement remain required.
 
 The synthetic IPC channel is a parent-owned Unix socketpair for fixed synthetic
 JSON requests. It is not an HTTP/HTTPS proxy and cannot carry OpenCode's real
