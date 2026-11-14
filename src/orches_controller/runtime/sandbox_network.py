@@ -126,7 +126,7 @@ def ipc_recv_bound(channel, framing, request_id, *, expected_response=None):
     if response["status"] == "ok":
         return "ok", response
     category = framing.classify_ipc_error(response["error"])
-    if category in ("protocol_error", "timeout", "connection_closed"):
+    if category != "policy_rejected":
         channel.failed = True
     return category, response
 

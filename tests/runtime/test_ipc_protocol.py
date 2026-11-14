@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 
-from orches_controller.runtime import network, sandbox_network
+from orches_controller.runtime import network, network_smoke, sandbox_network
 
 
 class FramingTests(unittest.TestCase):
@@ -284,6 +284,11 @@ class SchemaTests(unittest.TestCase):
 
 
 class ResponseBindingTests(unittest.TestCase):
+    def test_unknown_rejection_reason_is_invalid(self):
+        self.assertFalse(network.validate_ipc_response(
+            {"request_id": "r1", "status": "rejected", "error": "invented"},
+            request_id="r1"))
+
     def test_success_response_binds_request_and_body(self):
         resp = {"request_id": "r1", "status": "ok", "response": "SYNTHETIC_IPC_OK"}
         self.assertTrue(network.validate_ipc_response(resp, request_id="r1",
@@ -321,6 +326,52 @@ class ResponseBindingTests(unittest.TestCase):
 
 
 class HandleConnectionTests(unittest.TestCase):
+    def test_fatal_requests_poison_shared_connection(self):
+        valid = b'{"request_id":"later","operation":"synthetic_probe","target":"approved_fixture"}\n'
+        for malformed in (b'\xff\n', b'{broken}\n',
+                          b'{"request_id":"x","operation":1,"target":"approved_fixture"}\n',
+                          b'{"request_id":"x","operation":"synthetic_probe","target":"approved_fixture","extra":1}\n',
+                          b'x' * (network.IPC_MAX_REQUEST_BYTES + 1) + b'\n'):
+            with self.subTest(malformed=malformed[:50]):
+                server, client = socket.socketpair()
+                try:
+                    channel = network.FramedConnection(server)
+                    client.sendall(malformed + valid)
+                    network.handle_ipc_connection(server, approved_listener=("127.0.0.1", 1),
+                                                  framed=channel)
+                    self.assertEqual(channel.state, "failed")
+                    response = self._recv_line(client)
+                    self.assertEqual(network.classify_ipc_error(response["error"]), "protocol_error")
+                    network.handle_ipc_connection(server, approved_listener=("127.0.0.1", 1),
+                                                  framed=channel)
+                    client.settimeout(0.05)
+                    with self.assertRaises(socket.timeout):
+                        client.recv(4096)
+                finally:
+                    server.close()
+                    client.close()
+
+    def test_recoverable_rejection_then_request(self):
+        server, client = socket.socketpair()
+        listener = network_smoke._ListenerThread(0, b"SYNTHETIC_IPC_OK\n")
+        listener.start()
+        try:
+            channel = network.FramedConnection(server)
+            client.sendall(b'{"request_id":"one","operation":"bad","target":"approved_fixture"}\n'
+                           b'{"request_id":"two","operation":"synthetic_probe","target":"approved_fixture"}\n')
+            endpoint = listener.sock.getsockname()
+            network.handle_ipc_connection(server, approved_listener=endpoint, framed=channel)
+            self.assertEqual(self._recv_line(client)["error"], "unknown_operation")
+            self.assertEqual(channel.state, "open")
+            network.handle_ipc_connection(server, approved_listener=endpoint, framed=channel)
+            self.assertEqual(self._recv_line(client),
+                             {"request_id": "two", "status": "ok", "response": "SYNTHETIC_IPC_OK"})
+        finally:
+            server.close()
+            client.close()
+            listener.stop()
+            listener.join(timeout=2)
+
     def _run_handler(self, handler_conn: socket.socket, **kwargs):
         result: dict[str, object] = {}
 
@@ -419,6 +470,16 @@ class HandleConnectionTests(unittest.TestCase):
             self.assertTrue(result.get("done") is True or result.get("error") is not None)
         finally:
             server.close()
+
+
+class ListenerTests(unittest.TestCase):
+    def test_real_listener_thread_stops_and_joins(self):
+        listener = network_smoke._ListenerThread(0, b"fixture\n")
+        listener.start()
+        listener.stop()
+        listener.join(timeout=2)
+        self.assertFalse(listener.is_alive())
+        self.assertEqual(listener.sock.fileno(), -1)
 
 
 if __name__ == "__main__":

@@ -63,15 +63,12 @@ class _ListenerThread(threading.Thread):
         super().__init__(daemon=True)
         self.port = port
         self.response = response
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind(("127.0.0.1", port))
-        self.sock.listen(5)
+        self.sock = network.synthetic_listener(port)
         self.sock.settimeout(0.5)
-        self._stop = False
+        self._stop_event = threading.Event()
 
     def run(self) -> None:
-        while not self._stop:
+        while not self._stop_event.is_set():
             try:
                 conn, _ = self.sock.accept()
             except socket.timeout:
@@ -94,7 +91,7 @@ class _ListenerThread(threading.Thread):
                     pass
 
     def stop(self) -> None:
-        self._stop = True
+        self._stop_event.set()
         try:
             self.sock.close()
         except OSError:

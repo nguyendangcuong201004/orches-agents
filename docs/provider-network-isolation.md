@@ -170,6 +170,15 @@ closure, listener and IPC-thread termination, closed ports and root removal.
 The smoke cannot pass before those checks succeed, but setup-failure ownership
 and fatal malformed-request handling still require further work.
 
+TASK 07B.6R4 is **partial**: malformed request schemas, extra fields and
+encoding errors poison a shared parent reader, and only valid unknown
+operations and targets are policy rejections. Unknown response reason codes
+are invalid. The listener's thread stop event no longer shadows Thread's
+internal stop method. The namespace fixture still needs separate connections
+for fatal scenarios, and early setup ownership and the controller-wide absolute
+deadline still need remediation. The legacy one-shot reader and its tests
+remain. These changes are not final IPC acceptance evidence.
+
 The synthetic IPC channel is a parent-owned Unix socketpair for fixed synthetic
 JSON requests. It is not an HTTP/HTTPS proxy and cannot carry OpenCode's real
 provider transport without a separate adapter. No credential-bearing proxy is

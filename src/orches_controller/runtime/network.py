@@ -26,9 +26,13 @@ class IpcProtocolError(Exception):
 
 def synthetic_listener(port: int, response: bytes = b"OK\n") -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", port))
-    sock.listen(5)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
+        sock.listen(5)
+    except BaseException:
+        sock.close()
+        raise
     return sock
 
 
@@ -92,7 +96,7 @@ def validate_ipc_response(
         if keys != IPC_REJECTION_KEYS:
             return False
         error = response.get("error")
-        if not isinstance(error, str) or not error:
+        if not isinstance(error, str) or error not in IPC_ERROR_CATEGORIES:
             return False
     else:
         return False
@@ -139,10 +143,12 @@ def validate_ipc_request(raw: bytes) -> dict[str, Any]:
     if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
         raise IpcProtocolError("invalid_schema")
     operation = obj["operation"]
-    if not isinstance(operation, str) or operation not in ALLOWED_OPERATIONS:
+    if not isinstance(operation, str) or not isinstance(obj["target"], str):
+        raise IpcProtocolError("invalid_schema")
+    if operation not in ALLOWED_OPERATIONS:
         raise IpcProtocolError("unknown_operation")
     target = obj["target"]
-    if not isinstance(target, str) or target not in ALLOWED_TARGETS:
+    if target not in ALLOWED_TARGETS:
         raise IpcProtocolError("unknown_target")
     return obj
 
@@ -169,7 +175,22 @@ class FramedConnection:
         self.max_frame = max_frame
         self.max_buffer = max_buffer
         self.buffer = bytearray()
-        self.failed = False
+        self.state = "open"
+
+    @property
+    def failed(self) -> bool:
+        return self.state != "open"
+
+    @failed.setter
+    def failed(self, value: bool) -> None:
+        if value:
+            self.state = "failed"
+        elif self.state != "open":
+            raise ValueError("connection cannot be reopened")
+
+    def close(self) -> None:
+        if self.state == "open":
+            self.state = "closed"
 
     def recv_frame(self, deadline: float) -> bytes:
         if self.failed:
@@ -262,13 +283,17 @@ def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float, *, deadli
 def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, int],
                           timeout: float = IPC_TIMEOUT_SECONDS,
                           framed: FramedConnection | None = None) -> None:
+    if framed is not None and framed.failed:
+        return
     deadline = time.monotonic() + timeout
     conn.settimeout(timeout)
     request_id: str | None = None
     try:
         raw = (framed.recv_frame(deadline) if framed is not None
-               else _read_until_newline(conn, IPC_MAX_REQUEST_BYTES, deadline))
+               else FramedConnection(conn).recv_frame(deadline))
     except IpcProtocolError as exc:
+        if framed is not None and exc.code not in ("unknown_operation", "unknown_target"):
+            framed.failed = True
         response = {"status": "rejected", "error": exc.code}
         try:
             conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
@@ -279,6 +304,8 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
     try:
         request = validate_ipc_request(raw)
     except IpcProtocolError as exc:
+        if framed is not None and exc.code not in ("unknown_operation", "unknown_target"):
+            framed.failed = True
         response = {"status": "rejected", "error": exc.code}
         if request_id is not None:
             response["request_id"] = request_id
@@ -299,9 +326,14 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
     try:
         upstream = socket.create_connection(endpoint, timeout=_remaining(deadline))
     except IpcProtocolError:
+        if framed is not None:
+            framed.failed = True
         return
-    except (OSError, socket.timeout, TimeoutError):
-        response = {"request_id": request_id, "status": "rejected", "error": "endpoint_unreachable"}
+    except (OSError, TimeoutError) as exc:
+        if framed is not None:
+            framed.failed = True
+        response = {"request_id": request_id, "status": "rejected",
+                    "error": "timeout" if isinstance(exc, TimeoutError) else "endpoint_unreachable"}
         try:
             conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
         except OSError:
@@ -312,14 +344,19 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
         upstream.sendall(b"synthetic_probe\n")
         data = _recv_bounded(upstream, IPC_MAX_RESPONSE_BYTES, timeout, deadline=deadline)
     except IpcProtocolError as exc:
+        if framed is not None:
+            framed.failed = True
         response = {"request_id": request_id, "status": "rejected", "error": exc.code}
         try:
             conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
         except OSError:
             pass
         return
-    except (OSError, socket.timeout, TimeoutError):
-        response = {"request_id": request_id, "status": "rejected", "error": "endpoint_unreachable"}
+    except (OSError, TimeoutError) as exc:
+        if framed is not None:
+            framed.failed = True
+        response = {"request_id": request_id, "status": "rejected",
+                    "error": "timeout" if isinstance(exc, TimeoutError) else "endpoint_unreachable"}
         try:
             conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
         except OSError:
@@ -337,13 +374,14 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
         conn.settimeout(_remaining(deadline))
         conn.sendall(encoded)
     except (OSError, IpcProtocolError):
-        pass
+        if framed is not None:
+            framed.failed = True
 
 
 IPC_ERROR_CATEGORIES = {
     "unknown_operation": "policy_rejected",
     "unknown_target": "policy_rejected",
-    "extra_field": "policy_rejected",
+    "extra_field": "protocol_error",
     "invalid_encoding": "protocol_error",
     "invalid_schema": "protocol_error",
     "oversized_request": "protocol_error",
