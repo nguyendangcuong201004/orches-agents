@@ -32,6 +32,10 @@ does not create a provider execution adapter or authorize a live Worker.
 The separate [synthetic Reviewer fixture](reviewer-runtime-isolation.md)
 checks a hash-bound read-only snapshot and isolated configuration. Its mock
 verdict does not establish live Codex capabilities or authorize a merge.
+The [controlled runtime assessment](controlled-runtime-integration.md)
+adds a pinned contract and disposable layout but blocks candidate server
+startup until its actual environment, startup plugins and lifecycle can be
+contained. Its stand-in lifecycle test is not CAO.
 
 From the project root, using Python 3.13 and only the standard library:
 

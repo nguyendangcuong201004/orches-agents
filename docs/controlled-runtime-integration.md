@@ -1,0 +1,164 @@
+# TASK 07B.3 — Controlled runtime assessment
+
+**Decision: no-go; partial implementation.** A versioned runtime contract,
+disposable layout, read-only assessment, fail-closed infrastructure gate, and
+synthetic lifecycle fixture are implemented. **The candidate server was not
+started and its health endpoint was not called.** The infrastructure command
+does not yet contain a candidate-server launch backend; it cannot be made to
+launch one by supplying a flag or synthetic evidence. `runtime_allowed` remains
+false. No provider, MCP server, agent session or inference was launched.
+
+## Run the assessment
+
+From the project root:
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src
+python3.13 -m orches_controller.runtime assess
+python3.13 -m orches_controller.runtime prepare --name eval-01
+python3.13 -m orches_controller.runtime infrastructure-smoke --name eval-01
+python3.13 -m orches_controller.runtime fixture-smoke
+```
+
+`assess` is read-only and exits 1 because the live decision is no-go. It does
+not start the candidate server or automatically run either isolation fixture.
+Optionally, `assess --name <pilot>` checks a completed synthetic pilot's
+current diff and local Reviewer-report consistency. Those same-user-writable
+artifacts can be forged; their consistency is not human approval or proof of
+live execution.
+
+`prepare` creates a new, owner-only ext4 evaluation layout under ignored
+`tmp/runtime-evaluation-07b3/<name>/`. The project-local location is used
+instead of the suggested home-state directory to preserve the repository's
+write boundary. It contains separate empty HOME, XDG config/data/cache,
+`CAO_HOME_DIR`, `CODEX_HOME`, temporary, logs and tmux directories. The
+environment is a proposed exact mapping, **not** a verified candidate process
+environment. A layout name is never overwritten or reused automatically.
+
+`infrastructure-smoke` is an explicit precondition check. It writes a sanitized
+`logs/preflight-report.json` once, returns exit 1, and reports
+`candidate_started: false` and `health: not_attempted`. A layout containing that
+report is no longer pristine, so another attempt needs a new name. It performs
+no session, terminal, profile, health or server operation. The concrete
+blockers are:
+
+1. Dependency versions match the inventory, but dependency wheel bytes,
+   security review and system interpreter identity are not independently
+   verified against trusted artifacts.
+2. The candidate's API lifespan unconditionally discovers and runs setup for
+   `cao.plugins` and starts a flow daemon. Five built-in event plugins are
+   installed. The separate agent-plugin management switch does not disable
+   this registry. A safe startup policy for those in-process plugins and
+   scheduled/background behavior is not established.
+3. A candidate-specific private mount/network namespace, loopback-only API,
+   per-process actual environment inspection, unique tmux ownership and
+   guaranteed separation from the active CAO runtime have not been built or
+   verified.
+4. Actual CAO process-tree ownership, health-response provenance, shutdown and
+   post-stop endpoint denial are therefore unverified.
+
+No caller-supplied value or passing mock can remove these blockers. A new
+reviewed implementation is needed before candidate startup; there is no
+fallback to the host network or active CAO home.
+
+`fixture-smoke` is explicitly **not CAO**. It starts one fixed Python stand-in
+with a local Unix socket under an ignored temporary directory, verifies its
+actual environment and owned process/session identity, makes one fixed
+synthetic health request, stops that process group, checks its socket is
+unreachable and preserves a sanitized report. Failure, timeout and cleanup
+paths have synthetic tests. It neither exercises CAO HTTP nor proves that a
+future CAO/tmux process tree is safe.
+
+## Candidate identity and dependencies
+
+Read-only checks matched the recorded official origin URL and exact clean
+source commit `f31e6163042f23407c129ddeb9657168878fe31d`; the candidate wheel
+SHA-256 is
+`4691c0fc7c1351195b03a8b0fe20eb27c378272846e30a06db66a7707538a4be`.
+The installed CAO and `cao_workflow` package files and selected distribution
+metadata match that wheel. The venv Python resolves to the expected system
+Python 3.13 path, and its named `cao-server` wrapper matches a locally measured
+baseline. That wrapper baseline is not an independently attested upstream
+artifact. The URL is recorded origin, not cryptographic provenance, and no
+signature operation was performed.
+
+All 118 installed distribution names and versions match the previously
+recorded, hash-pinned requirements inventory. This is **metadata consistency**,
+not proof of installed dependency bytes or vulnerability status. The evaluation
+cache contains the project wheel but not all dependency wheels as `.whl`
+files. There has been no new vulnerability scan; network-capable packages and
+credential integrations in the inventory, including HTTP, MCP and keyring
+dependencies, require review rather than assumptions of safety.
+
+No `.pth` or candidate-venv `sitecustomize`/`usercustomize` hook was found. The
+system Python's `sitecustomize.py` exists; a system-Python isolated check
+loaded it, and its current target is a root-owned empty file. Its presence was
+missed by the older venv-only hook check. The candidate venv's actual complete
+startup chain and interpreter bytes were not independently attested and remain
+unverified. The candidate Python was not started as part of this task's
+infrastructure gate.
+
+## Runtime contract and role integration
+
+[`config/runtime-contract.json`](../config/runtime-contract.json) is validated
+by exact canonical equality, including the digest of
+[`config/agent-policy.json`](../config/agent-policy.json). Unknown fields,
+changed model/effort, unrestricted grants or overrides, MCP/plugin weakening,
+missing Reviewer layer, altered budgets and executable substitutions fail
+closed. It records requirements, not a live enforcement boundary. The proposed
+sequence is Planner → Worker → Reviewer, with at most three total calls, at
+most one per role, no retries and no fallback; that is not authorization.
+
+### Worker
+
+The pinned candidate's inspected builder preserves
+`opencode/deepseek-v4.1-flash-free#max` with the v2 Mini invocation, but this
+does not demonstrate provider initialization. The installed OpenCode
+executable was inspected as a dynamically linked Linux ELF; Node.js 22.23.4
+is installed, but the complete OpenCode runtime/dependency layout is
+unverified. Candidate source documents a possible first-run npm plugin
+installation. CAO still computes the managed OpenCode config relative to HOME.
+Native permission mapping additionally allows `skill` and `todowrite`.
+
+Before real use, independently establish the exact binary and libraries,
+offline first-run behavior, managed config, actual MCP/plugin inventory, scoped
+shell/subprocess and workspace controls, provider authentication and restricted
+egress, private CAO/tmux interaction, terminal behavior and owned shutdown.
+Synthetic Worker mount and network tests do not verify a real OpenCode process.
+The Worker remains uninstalled.
+
+### Reviewer
+
+The planned Reviewer needs a dedicated CODEX_HOME, named `orches_reviewer`
+read-only layer, immutable review input, `gpt-6.1-terra` and `xhigh`. Synthetic
+tests show a missing named layer may be tolerated, an empty MCP map does not
+clear inherited servers, and CLI overrides can weaken the sandbox. CAO can
+also project plugin MCP configuration. Reject missing layers, unauthorized
+overrides and any unexpected effective MCP/plugin/hook/app/project/managed
+configuration; file existence alone is not enough. Real authentication,
+networking, process termination and effective configuration remain unverified.
+
+## Human approval, stop and recovery
+
+A future independent operator approval must bind the manifest, admission
+policy and runtime-contract hashes; base and review revision/diff; exact
+role sequence, providers, models and efforts; scope, quality gates and
+per-role/total call limits; expiration, one-use ID and operator identity.
+Atomic consumption, cancellation and replay protection are required.
+`--mock-approval` is test-only and cannot provide this authority.
+
+The fixture's SIGTERM/forced-stop logic targets only its own process group and
+preserves its synthetic report. It has no tmux server. For the blocked
+candidate check no server or endpoint exists to stop; do not kill unrelated
+CAO or tmux processes. The active 2.5.3 database is neither migrated nor
+rolled back. Inspect the retained evaluation evidence before any
+operator-authorized deletion. A future live rollback must separately track and
+stop only its own CAO, tmux and provider processes, prove endpoints unavailable,
+and preserve uncommitted work.
+
+First resolve and independently review the startup plugin/flow behavior,
+dependency and interpreter provenance, a candidate-only filesystem/network
+boundary and owned lifecycle. Only then consider a separately authorized
+provider-free health test. Real provider initialization additionally requires
+the Worker and Reviewer controls, credentials, egress, cost controls and
+independent human approval above.

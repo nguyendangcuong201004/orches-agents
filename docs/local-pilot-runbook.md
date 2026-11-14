@@ -85,6 +85,10 @@ pilot-owned fixture workspace, checks a separate network namespace against a
 pilot-owned local listener, and does not launch a provider. It keeps diagnostics
 under the ignored pilot directory. Live readiness remains blocked.
 
+The separate [controlled runtime assessment](controlled-runtime-integration.md)
+prepares a candidate-only layout and reports startup blockers. Its optional
+process fixture is not a CAO server, and no actual CAO health test is enabled.
+
 After a passing mock Worker run, the separate
 [synthetic Reviewer fixture](reviewer-runtime-isolation.md) can be run with
 `python3.13 -m orches_controller.pilot reviewer-smoke --name demo-01`, or via

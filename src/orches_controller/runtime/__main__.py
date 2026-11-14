@@ -1,0 +1,41 @@
+"""Offline runtime assessment and explicit synthetic lifecycle commands."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+
+from .assessment import assess, infrastructure_smoke
+from .layout import prepare
+from .lifecycle import exercise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Candidate runtime assessment; never launches agents")
+    parser.add_argument("action", choices=("assess", "prepare", "infrastructure-smoke", "fixture-smoke"))
+    parser.add_argument("--name", help="new evaluation name, required for prepare and infrastructure-smoke")
+    args = parser.parse_args()
+    if args.action in ("prepare", "infrastructure-smoke") and not args.name:
+        parser.error("--name is required for this action")
+    if args.action == "fixture-smoke" and args.name:
+        parser.error("--name is not used for this action")
+    try:
+        if args.action == "assess":
+            result = assess(args.name)
+        elif args.action == "prepare":
+            result = prepare(args.name)
+        elif args.action == "infrastructure-smoke":
+            result = infrastructure_smoke(args.name)
+        else:
+            result = exercise()
+        print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+        if args.action in ("assess", "infrastructure-smoke"):
+            return 1
+        return 0 if result["status"] in ("prepared", "passed") else 1
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        print('{"status":"blocked","reason":"runtime_input_or_operation_error","runtime_allowed":false}')
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

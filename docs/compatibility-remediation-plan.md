@@ -12,6 +12,12 @@ synthetic environment. It does not establish effective Reviewer MCP isolation,
 Worker OS isolation, actual runtime paths, or authorization. See
 [controller-architecture.md](controller-architecture.md).
 
+**TASK 07B.3 update:** the [controlled runtime assessment](controlled-runtime-integration.md)
+checks recorded package bytes and dependency inventory and prepares a
+disposable layout, but blocks server startup. Candidate lifespan loads event
+plugins and background flows, and the required runtime boundary and complete
+dependency/interpreter integrity are not established.
+
 **Decision: do not upgrade or launch agents yet.** Select upstream commit
 [`f31e6163042f23407c129ddeb9657168878fe31d`](https://github.com/awslabs/cli-agent-orchestrator/commit/f31e6163042f23407c129ddeb9657168878fe31d)
 as a **candidate for future isolated evaluation**, not an approved production

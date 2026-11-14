@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "admission_policy_sha256": "b2c7f7999dc97af1ce8f606cc87687bbfd8d00ea149e362f392cae4bf8d15d04",
+  "candidate": {
+    "origin": "https://github.com/awslabs/cli-agent-orchestrator.git",
+    "revision": "f31e6163042f23407c129ddeb9657168878fe31d",
+    "wheel_sha256": "4691c0fc7c1351195b03a8b0fe20eb27c378272846e30a06db66a7707538a4be",
+    "python": "candidate-venv-python-3.13",
+    "executables": ["candidate-cao-server"]
+  },
+  "roles": {
+    "supervisor": ["supervisor_controller", "codex", "gpt-6.1-terra", "medium"],
+    "planner": ["planner", "codex", "gpt-6.1-terra", "xhigh"],
+    "worker": ["worker", "opencode_cli", "opencode/deepseek-v4.1-flash-free#max", "max"],
+    "reviewer": ["reviewer", "codex", "gpt-6.1-terra", "xhigh"]
+  },
+  "environment": {
+    "home_xdg_codex": "dedicated-owner-only-per-role",
+    "cao_home": "dedicated-evaluation-only",
+    "tmux": "private-owned-socket",
+    "workspace": "disposable-revision-bound",
+    "reviewer_layer": "orches_reviewer",
+    "reviewer_sandbox": "read-only"
+  },
+  "security": {
+    "network": "private-no-egress",
+    "mcp": "deny-unless-independently-verified",
+    "plugins": "deny-unless-independently-verified",
+    "authentication": "separate-operator-provisioning-required",
+    "caller_overrides": false,
+    "live_execution": false
+  },
+  "budget": {
+    "role_sequence": ["planner", "worker", "reviewer"],
+    "max_total_calls": 3,
+    "max_calls_per_role": 1,
+    "retries": 0,
+    "fallback": false
+  },
+  "recovery": "owned-processes-only-preserve-evidence"
+}

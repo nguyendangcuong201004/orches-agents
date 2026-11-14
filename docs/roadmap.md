@@ -8,6 +8,11 @@ Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
 ## TASK 07A.2 — Guarded controller admission
 
+**TASK 07B.3 update:** the [runtime assessment](controlled-runtime-integration.md)
+adds a pinned contract, disposable layout and synthetic lifecycle test. The
+candidate server remains unstarted because startup plugin/flow, dependency and
+actual isolation prerequisites are unresolved; live operation is no-go.
+
 **TASK 07B.2 update:** the separate [synthetic Reviewer
 fixture](reviewer-runtime-isolation.md) tests a hash-bound read-only snapshot,
 independent synthetic configuration and no-egress process. Real Codex
