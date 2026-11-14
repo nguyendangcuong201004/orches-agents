@@ -39,7 +39,7 @@ inputs to Phase 02.
 
 ## Phase 02 — Install and Validate AWS CAO
 
-**Status:** Planned. Not started.
+**Status:** Done (2026-11-14). Verification recorded below.
 
 **Goal:** install a pinned CAO version in an isolated user-level environment and
 verify it runs locally without launching paid AI tasks.
@@ -56,26 +56,50 @@ verify it runs locally without launching paid AI tasks.
 
 **Acceptance criteria:**
 
-- [ ] `tmux -V` reports 3.3 or later.
-- [ ] `cao --help` and `cao-server` resolve to the intended installation.
-- [ ] The installed CAO version is recorded in `docs/setup.md`.
-- [ ] `cao-server` starts locally, `/health` responds on `localhost:9889`, and
+- [x] `tmux -V` reports 3.3 or later.
+- [x] `cao --help` and `cao-server` resolve to the intended installation.
+- [x] The installed CAO version is recorded in `docs/setup.md`.
+- [x] `cao-server` starts locally, `/health` responds on `localhost:9889`, and
       the server shuts down cleanly.
-- [ ] No provider agent is launched, no account is connected, and no paid AI
+- [x] No provider agent is launched, no account is connected, and no paid AI
       request is made.
-- [ ] `bash scripts/doctor.sh` has no FAIL results; remaining WARN results are
+- [x] `bash scripts/doctor.sh` has no FAIL results; remaining WARN results are
       explained.
-- [ ] Provider authentication is still untouched and unexposed.
+- [x] Provider authentication is still untouched and unexposed.
+
+**Verification record (2026-11-14):**
+
+- tmux **3.7c** at `~/.local/bin/tmux`, built from the official
+  `tmux-3.7c.tar.gz` release. Ubuntu's `/usr/bin/tmux` 3.2a is preserved.
+- CAO **2.5.3** installed with
+  `uv tool install --python 3.13 "cli-agent-orchestrator==2.5.3"` into
+  `~/.local/share/uv/tools/cli-agent-orchestrator`.
+- `cao --help` and `cao-server --help` execute; the server help confirmed
+  `--host` and `--port`.
+- The server ran on `127.0.0.1:9889`, `/health` returned `status: ok` with the
+  tmux backend, and `/` plus the packaged JS/CSS assets returned 200.
+- Windows `curl.exe` reached `http://localhost:9889/health` through WSL2
+  localhost forwarding. No graphical browser was opened.
+- The server was stopped with `SIGTERM`; port 9889 was confirmed free.
+- `bash scripts/doctor.sh`: **19 PASS, 1 WARN, 0 FAIL**, exit 0. The WARN is the
+  intentionally unchanged system Python 3.10.12.
+- No provider session, authentication flow, or paid model request occurred.
+
+**Known limitations:** CAO 2.5.4 was available but not adopted (2.5.3 pin);
+Web UI verification was HTTP-level only; `~/.aws` is a symlink to the Windows
+filesystem, so CAO data permissions are `0777` rather than owner-only.
 
 **Out of scope:** agent profiles, session creation, provider authentication,
 and any coding task.
 
 ## Phase 03 — Agent Profiles and Provider Configuration
 
-**Status:** Planned.
+**Status:** Planned. Next in sequence.
 
-**Goal:** define least-privilege profiles for Planner, Worker, and Reviewer and
-validate them with the installed CAO version.
+**Goal:** define least-privilege profiles for the Supervisor, Planner, Worker,
+and Reviewer and validate them with the installed CAO version. The next task,
+**TASK 03 — Configure Supervisor and Planner**, starts with the first two
+profiles; Worker and Reviewer follow after those are validated.
 
 **Work:**
 

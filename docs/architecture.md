@@ -13,13 +13,14 @@ AWS Labs CLI Agent Orchestrator (CAO). The system separates four concerns:
 CAO is an external dependency. This repository consumes its documented
 interfaces; it does not modify or reimplement its engine.
 
-The components below are the target design. Only the documentation and
-environment doctor exist in Phase 01.
+The components below are the target design. Phase 02 installed the local CAO
+runtime (2.5.3) and a compatible tmux; agent profiles and workflows are still
+future work.
 
 ## 2. Verified CAO baseline
 
-The design was checked against CAO's official documentation and source on
-2026-11-14:
+The design was checked against CAO's official documentation and source, and
+against the installed CAO **2.5.3** release, on 2026-11-14:
 
 - CAO runs a local `cao-server`, creates tmux sessions/windows, and launches
   full provider CLI processes with their native authentication.
@@ -42,12 +43,15 @@ The design was checked against CAO's official documentation and source on
 - CAO's HTTP API defaults to `localhost:9889`. A default installation has
   authentication disabled; the API must be treated as operator-equivalent.
 - Terminal snapshots and logs are stored under
-  `~/.aws/cli-agent-orchestrator/logs/terminal/`, with owner-only permissions
-  and a 14-day retention default.
+  `~/.aws/cli-agent-orchestrator/logs/terminal/` with a 14-day retention
+  default. CAO requests owner-only permissions, but on this host `~/.aws`
+  resolves to the Windows 9p filesystem and the observed mode is `0777`.
 
-Known version discrepancy: CAO 2.5.4 PyPI metadata declares Python `>=3.10`,
-while the official README requires Python 3.11+. This project targets 3.11+
-and records the exact installed version in TASK 02.
+Version notes: the installed and pinned release is **2.5.3**. PyPI also
+published 2.5.4 on the installation date, but it was not adopted. CAO metadata
+declares Python `>=3.10`, while the official README requires Python 3.11+;
+this project installs CAO on an isolated Python 3.13 runtime. The `cao update`
+command must not be used while the pin is in effect.
 
 ## 3. System context
 
@@ -395,8 +399,10 @@ Provider-specific caveats that must remain visible:
   for unattended CAO terminals.
 - **Claude Code:** CAO defaults to bypassing permissions; a restricted
   `permissionMode` or tool allowlist is required for read-only roles.
-- **tmux:** CAO requires tmux 3.3+. The audited host has 3.2a, which must be
-  upgraded before CAO installation.
+- **tmux:** CAO requires tmux 3.3+. The active binary is tmux 3.7c at
+  `~/.local/bin/tmux`; Ubuntu's 3.2a at `/usr/bin/tmux` is preserved and
+  shadowed. Contexts with a restricted `PATH` can still select the old binary,
+  so the doctor checks the active version and path.
 
 ## 12. Security invariants
 
@@ -418,10 +424,10 @@ The following are non-negotiable:
 
 ## 13. Open decisions
 
-These are intentionally unresolved in Phase 01:
+These remain intentionally unresolved after Phase 02:
 
-- exact CAO version and installation source (pin after TASK 02 verification);
-- tmux upgrade method that preserves the WSL setup;
+- whether to migrate CAO's data directory off the Windows 9p filesystem to an
+  owner-only ext4 directory via `CAO_HOME_DIR`;
 - OpenCode model/provider configuration for DeepSeek;
 - whether the supervisor uses CAO workflows, MCP calls, or a thin project
   script for task sequencing;

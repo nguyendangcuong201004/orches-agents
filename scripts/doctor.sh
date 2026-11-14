@@ -19,6 +19,9 @@ set -u
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT" || exit 1
 
+# CAO version pinned during TASK 02. Update only with a reviewed upgrade.
+CAO_PINNED_VERSION="2.5.3"
+
 if [ -t 1 ]; then
   C_PASS=$'\033[32m'
   C_WARN=$'\033[33m'
@@ -132,7 +135,7 @@ else
   done
 
   if [ -n "$COMPAT_PYTHON" ]; then
-    pass "python (CAO runtime)" "$COMPAT_PYTHON available; install CAO with this interpreter"
+    pass "python (CAO runtime)" "$COMPAT_PYTHON available for the isolated CAO tool environment"
   else
     fail "python (CAO runtime)" "no Python 3.11+ interpreter found"
   fi
@@ -154,10 +157,17 @@ fi
 
 if have tmux; then
   TMUX_VERSION="$(tmux -V 2>/dev/null | sed -E 's/^tmux[[:space:]]+//')"
+  TMUX_PATH="$(command -v tmux)"
   if version_ge "$TMUX_VERSION" "3.3"; then
-    pass "tmux" "$TMUX_VERSION (CAO requires 3.3+)"
+    pass "tmux" "$TMUX_VERSION at $TMUX_PATH (CAO requires 3.3+)"
   else
-    fail "tmux" "$TMUX_VERSION is below CAO's required 3.3+; upgrade before TASK 02"
+    fail "tmux" "$TMUX_VERSION at $TMUX_PATH is below CAO's required 3.3+"
+  fi
+
+  # The Ubuntu package is intentionally preserved. Report it when shadowed.
+  if [ -x /usr/bin/tmux ] && [ "$TMUX_PATH" != "/usr/bin/tmux" ]; then
+    SYSTEM_TMUX_VERSION="$(/usr/bin/tmux -V 2>/dev/null | sed -E 's/^tmux[[:space:]]+//')"
+    info "system tmux (shadowed)" "${SYSTEM_TMUX_VERSION:-unknown} at /usr/bin/tmux (unmodified)"
   fi
 else
   fail "tmux" "not found on PATH (CAO requires 3.3+)"
@@ -219,17 +229,38 @@ fi
 # ---------------------------------------------------------------------------
 section "CAO"
 # ---------------------------------------------------------------------------
-CAO_PRESENT=0
-CAO_SERVER_PRESENT=0
-have cao && CAO_PRESENT=1
-have cao-server && CAO_SERVER_PRESENT=1
+if have cao; then
+  CAO_VERSION="$(cao --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)"
+  CAO_PATH="$(command -v cao)"
 
-if [ "$CAO_PRESENT" -eq 1 ] && [ "$CAO_SERVER_PRESENT" -eq 1 ]; then
-  pass "cao / cao-server" "installed (version not probed; use 'cao --help' to inspect)"
-elif [ "$CAO_PRESENT" -eq 0 ] && [ "$CAO_SERVER_PRESENT" -eq 0 ]; then
-  warn "cao / cao-server" "not installed; expected before TASK 02"
+  if [ -z "$CAO_VERSION" ]; then
+    fail "cao" "found at $CAO_PATH but the version could not be determined"
+  elif [ "$CAO_VERSION" = "$CAO_PINNED_VERSION" ]; then
+    pass "cao" "$CAO_VERSION at $CAO_PATH (pinned)"
+  else
+    warn "cao" "$CAO_VERSION at $CAO_PATH differs from the pinned $CAO_PINNED_VERSION"
+  fi
+
+  # The uv tool entry point is a script whose shebang names the isolated runtime.
+  CAO_PYTHON="$(head -n 1 "$CAO_PATH" 2>/dev/null | sed -E 's/^#![[:space:]]*//')"
+  if [ -n "$CAO_PYTHON" ] && [ -x "$CAO_PYTHON" ]; then
+    CAO_PYTHON_VERSION="$("$CAO_PYTHON" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null)"
+    if version_ge "$CAO_PYTHON_VERSION" "3.11"; then
+      pass "cao runtime" "$CAO_PYTHON_VERSION at $CAO_PYTHON (isolated)"
+    else
+      fail "cao runtime" "$CAO_PYTHON_VERSION at $CAO_PYTHON is below CAO's 3.11+ requirement"
+    fi
+  else
+    warn "cao runtime" "could not inspect the entry-point interpreter"
+  fi
 else
-  warn "cao / cao-server" "partial installation detected; verify PATH and reinstall in TASK 02"
+  fail "cao" "not found on PATH; install the pinned release with uv (see docs/setup.md)"
+fi
+
+if have cao-server; then
+  pass "cao-server" "$(command -v cao-server)"
+else
+  fail "cao-server" "not found on PATH; reinstall the CAO uv tool"
 fi
 
 # ---------------------------------------------------------------------------
@@ -279,7 +310,7 @@ printf '%s\n' "WARN items are non-blocking; FAIL items block CAO setup."
 printf '%s\n' "Provider authentication was not checked. No secrets were read or printed."
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
-  printf '\n%sEnvironment is not ready.%s Resolve the FAIL items above before TASK 02.\n' "$C_FAIL" "$C_RESET"
+  printf '\n%sEnvironment is not ready.%s Resolve the FAIL items above.\n' "$C_FAIL" "$C_RESET"
   exit 1
 fi
 

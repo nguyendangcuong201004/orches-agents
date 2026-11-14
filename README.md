@@ -4,9 +4,10 @@ Local-first, multi-agent coding orchestration for this workstation and its Git
 repositories, built on [AWS Labs CLI Agent Orchestrator
 (CAO)](https://github.com/awslabs/cli-agent-orchestrator).
 
-**Status: Phase 01 — foundation.** The repository, documentation, and
-read-only environment doctor exist. CAO is not installed yet, and no Planner,
-Worker, Reviewer, or orchestration workflow has been implemented.
+**Status: Phase 02 — CAO installed and validated.** The repository,
+documentation, environment doctor, and a pinned local CAO installation exist.
+No Planner, Worker, Reviewer, agent profile, or orchestration workflow has been
+implemented yet.
 
 ## Purpose
 
@@ -21,6 +22,21 @@ supervisor-led AI coding team:
 It does **not** vendor, fork, or reimplement CAO's orchestration engine. CAO
 owns sessions, terminal management, delegation, and agent lifecycle; this
 repository owns the profiles and policies that run on top of it.
+
+## Installed baseline
+
+TASK 02 was completed on **2026-11-14** with these user-local components:
+
+| Component | Version | Location |
+| --- | --- | --- |
+| tmux | 3.7c | `~/.local/opt/tmux-3.7c/bin/tmux`, linked as `~/.local/bin/tmux` |
+| CAO | 2.5.3 (pinned) | uv tool environment at `~/.local/share/uv/tools/cli-agent-orchestrator` |
+| CAO executables | 2.5.3 | `~/.local/bin/{cao,cao-server,cao-mcp-server,cao-ops-mcp-server}` |
+| CAO Python runtime | 3.13.0 | Isolated uv tool interpreter; system `python3` remains 3.10.12 |
+| Ubuntu tmux | 3.2a | `/usr/bin/tmux`, preserved and shadowed by the user-local build |
+
+The full installation record, rollback procedure, and limitations are in
+[docs/setup.md](docs/setup.md).
 
 ## Target architecture
 
@@ -39,8 +55,8 @@ for boundaries and [docs/roadmap.md](docs/roadmap.md) for the phased plan.
 
 ## What CAO provides (verified baseline)
 
-The design was checked against the official CAO documentation on
-**2026-11-14**:
+The design was checked against the official CAO documentation and the installed
+**2.5.3** release on **2026-11-14**:
 
 - CAO runs a local `cao-server`, starts provider CLIs in isolated **tmux**
   sessions/windows, and exposes supervisor tools such as `assign` (non-blocking),
@@ -60,23 +76,27 @@ The design was checked against the official CAO documentation on
 - CAO's HTTP API defaults to `http://localhost:9889`. A default local install
   has authentication disabled, so API access is effectively operator access.
 - Terminal snapshots and logs live under
-  `~/.aws/cli-agent-orchestrator/` with owner-only permissions and a 14-day
-  retention default.
+  `~/.aws/cli-agent-orchestrator/` with a 14-day retention default. CAO requests
+  owner-only permissions, but on this host `~/.aws` is a symlink to the Windows
+  9p filesystem and the observed mode is `0777` (see
+  [docs/setup.md](docs/setup.md)).
 
 Version notes:
 
-- Latest PyPI release observed: **2.5.4**. Its PyPI metadata declares Python
-  `>=3.10`, while the official README states **Python 3.11+** and **tmux 3.3+**.
-  This project follows the stricter documented requirement (Python 3.11+).
+- The project installs **2.5.3**, the release selected for TASK 02. PyPI also
+  published **2.5.4** on the audit date; it was not adopted because TASK 02
+  requires a pinned 2.5.3 installation. Do not run `cao update`.
+- CAO metadata declares Python `>=3.10`, while the official README states
+  **Python 3.11+** and **tmux 3.3+**. This project follows the stricter
+  documented requirement (Python 3.11+) and installs CAO on Python 3.13.
 - Provider support and behavior differ. OpenCode support is marked
   **experimental** by CAO. Codex tool restrictions are prompt-based, not hard
   sandbox enforcement; a named `codexProfile` with a read-only sandbox is
   required for a trustworthy Reviewer.
 
-No local CAO installation was available during this audit, so the official
-GitHub documentation on `main` and the corresponding source were used. This is
-a documentation limitation: re-verify these details against the exact CAO
-version installed in TASK 02.
+The installed CLI's `--help` output and package source were used to verify the
+server flags and health endpoint. Details that depend on provider versions must
+still be re-checked when profiles are created in TASK 03.
 
 ## Prerequisites
 
@@ -92,22 +112,35 @@ version installed in TASK 02.
   - Codex CLI (`codex`)
 - Optional: GitHub CLI (`gh`) for the later pull-request workflow
 
-Provider authentication is performed manually and lives outside this
-repository. Never commit credentials, tokens, or `.env` files.
+All required components are already installed locally; see
+[Installed baseline](#installed-baseline). Provider authentication is performed
+manually and lives outside this repository. Never commit credentials, tokens,
+or `.env` files.
 
 ## Quick start
 
+Check the environment, start the local server, and verify it:
+
 ```bash
 bash scripts/doctor.sh
+
+# Localhost only. Leave this running in a dedicated terminal.
+cao-server --host 127.0.0.1 --port 9889
+
+# In another terminal:
+curl -fsS http://127.0.0.1:9889/health
 ```
 
-The doctor is read-only. It prints PASS/WARN/FAIL results and exits non-zero
-while any FAIL remains. In the audited environment, `tmux 3.2a` is below CAO's
-3.3+ requirement, and CAO itself is not installed yet; both are expected to be
-addressed in TASK 02.
+Open the Web UI at <http://localhost:9889>. Stop the server with `Ctrl-C` in its
+terminal. The status response identifies the tmux backend and reports whether
+the `claude` CLI is available; it does not authenticate providers.
 
-See [docs/setup.md](docs/setup.md) for the full environment audit and future
-installation procedure.
+The doctor is read-only. It prints PASS/WARN/FAIL results and exits non-zero
+while any FAIL remains. The expected remaining WARN is the untouched system
+Python 3.10.12; CAO runs in its isolated Python 3.13 tool environment.
+
+See [docs/setup.md](docs/setup.md) for the installation record, rollback steps,
+and troubleshooting.
 
 ## Repository layout
 
@@ -118,7 +151,7 @@ orches-agents/
 ├── docs/
 │   ├── architecture.md       # components, trust boundaries, data flow
 │   ├── roadmap.md            # phased plan with acceptance criteria
-│   └── setup.md              # environment baseline and future setup
+│   └── setup.md              # installation record, operations, rollback
 ├── scripts/
 │   └── doctor.sh             # read-only environment diagnostics
 └── .gitignore
@@ -162,9 +195,12 @@ respective phases.
   the network unless the provider or OS enforces otherwise.
 - Do not expose `cao-server` beyond localhost.
 - Do not give agents production credentials.
+- CAO's data directory currently has broad permissions because it resolves to
+  the Windows filesystem; do not store secrets there.
 - Report suspected secret exposure immediately; rotate the credential first.
 
 ## Roadmap
 
-The next task is **TASK 02 — Install and Validate AWS CAO**. It is not part of
-this phase and has not been started.
+Phase 02 is complete. The next task is **TASK 03 — Configure Supervisor and
+Planner**, which covers the first least-privilege agent profiles. It has not
+been started. See [docs/roadmap.md](docs/roadmap.md).

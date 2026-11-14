@@ -47,16 +47,29 @@ OpenCode, or a CAO supervisor/worker).
 
 ## Current phase boundary
 
-Phase 01 created the foundation only:
+Phase 02 installed and validated the local orchestration runtime:
 
-- Git repository on `main`
-- `README.md`, `AGENTS.md`, and `docs/`
-- `scripts/doctor.sh`
-- `.gitignore`
+- CAO **2.5.3**, pinned in an isolated uv tool environment on Python 3.13
+- tmux **3.7c** at `~/.local/bin/tmux`, with Ubuntu's `/usr/bin/tmux` 3.2a
+  preserved
+- system `python3` 3.10.12 left unchanged
+- `cao-server` verified on `127.0.0.1:9889`; the server was stopped after the
+  test
 
-Do not implement Planner, Worker, Reviewer, orchestration workflows, agent
-profiles, or CAO installation in Phase 01. The next task is **TASK 02 —
-Install and Validate AWS CAO**, to be started only when requested.
+Do not implement Planner, Worker, Reviewer, agent profiles, or orchestration
+workflows. The next task is **TASK 03 — Configure Supervisor and Planner**, to
+be started only when requested.
+
+Operational boundaries for the installed runtime:
+
+- Do not run `cao update`. The version is pinned; upgrades require an explicit,
+  reviewed task.
+- Start `cao-server` with `--host 127.0.0.1 --port 9889`. Never bind it to
+  `0.0.0.0` or expose it through a tunnel without authentication.
+- Stop only the server process started for the current task; never kill
+  unrelated `cao-server` or tmux processes.
+- Do not launch provider agents, create sessions, or authenticate providers
+  without explicit operator authorization.
 
 ## Working conventions
 
@@ -84,6 +97,9 @@ Install and Validate AWS CAO**, to be started only when requested.
   policy; do not rely on prompt text alone.
 - CAO's HTTP API is local and, by default, unauthenticated. Never expose it to
   a network interface.
+- CAO's default home is `~/.aws/cli-agent-orchestrator`. On this workstation
+  `~/.aws` is a symlink to the Windows 9p filesystem, so observed permissions
+  are `0777`; do not put secrets there.
 - Worktree isolation bounds accidental conflicts, not malicious behavior. A
   worker shell can still access the host and network.
 - Workers must commit their work before their terminal is torn down: CAO's
