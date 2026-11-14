@@ -4,16 +4,17 @@ Local-first, multi-agent coding orchestration for this workstation and its Git
 repositories, built on [AWS Labs CLI Agent Orchestrator
 (CAO)](https://github.com/awslabs/cli-agent-orchestrator).
 
-**Status: Phase 03 in progress — Supervisor and Planner configured; Worker
+**Status: Phase 03 in progress — Supervisor, Planner and Reviewer configured; Worker
 configured but blocked.** The repository, documentation, environment doctor, a
-pinned local CAO installation, a secure ext4 CAO home, two least-privilege Codex
+pinned local CAO installation, a secure ext4 CAO home, three Codex
 agent profiles, and one OpenCode Worker profile exist. The Worker cannot be
 installed or launched yet: CAO 2.5.3 hardcodes the OpenCode config directory to
 a Windows mount that cannot be owner-only, and it launches OpenCode v1 flags
 that the installed v2 CLI rejects. Both are recorded in
 [docs/model-routing.md](docs/model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
-The Reviewer profile and any orchestration workflow do not exist yet, and no
-agent has run a live task.
+The Reviewer is installed and sandbox-tested without inference; inherited MCP
+configuration remains a runtime security caveat. No orchestration workflow exists
+and no agent has run a live task.
 
 ## Purpose
 
@@ -56,6 +57,10 @@ TASK 04 was completed on **2026-11-14** and added:
 | --- | --- | --- |
 | Worker profile | `profiles/worker.md` | Validated; **not installed** (blocked) |
 
+TASK 05 added `profiles/reviewer.md`, its installed named security layer, and
+the [review contract](docs/review-contract.md). Its launch command and sandbox
+were tested without a model turn; actual independent review is untested.
+
 The full installation record, rollback procedure, and limitations are in
 [docs/setup.md](docs/setup.md). Model routing and the two Worker blockers are in
 [docs/model-routing.md](docs/model-routing.md).
@@ -67,12 +72,12 @@ The full installation record, rollback procedure, and limitations are in
 | Supervisor | **Codex CLI** via CAO's `codex` provider, `profiles/supervisor.md` | Manage the session, delegate work, track execution status, enforce task ordering, and collect results. |
 | Planner | **Codex CLI** via CAO's `codex` provider, `profiles/planner.md` | Analyze requirements, produce an implementation plan, and decompose work into bounded tasks. Read-only. |
 | Workers | OpenCode via CAO's `opencode_cli` provider, `profiles/worker.md`, free DeepSeek model at the `max` variant | Implement scoped tasks in isolated Git worktrees, run tests, and commit work on dedicated branches. **Profile written; installation blocked by two upstream limitations.** |
-| Reviewer | Codex CLI via CAO's `codex` provider | Independently inspect diffs, tests, regressions, and security concerns using a read-only Codex sandbox. **Not yet configured.** |
+| Reviewer | Codex CLI via CAO's `codex` provider, `profiles/reviewer.md` | Independently inspect diffs, tests, regressions, and security concerns. Installed and sandbox-tested; runtime review not tested. |
 | Git integration | Git + CAO worktree support + project scripts | Isolate parallel work, control commits, prepare pull requests. No automatic merges. |
 | Quality gates | Project scripts | Tests, lint, type checking, bounded retry loops, and explicit human approval. |
 | Observability | CAO logs/status + project run records | Session output, task state, failure reports, and later usage/cost visibility. |
 
-The Supervisor and Planner are Codex-based; the Worker is OpenCode-based. The
+The Supervisor, Planner and Reviewer are Codex-based; the Worker is OpenCode-based. The
 provider and model identifiers, what was verified about them, and what remains
 untested are recorded in [docs/model-routing.md](docs/model-routing.md). Claude
 Code is not part of the active architecture; it remains a documented future
@@ -169,6 +174,7 @@ bash scripts/doctor.sh
 bash scripts/cao-env.sh codex-install
 bash scripts/cao-env.sh cao install ./profiles/supervisor.md
 bash scripts/cao-env.sh cao install ./profiles/planner.md
+bash scripts/cao-env.sh cao install ./profiles/reviewer.md
 
 # Localhost only. Leave this running in a dedicated terminal.
 scripts/cao-env.sh cao-server --host 127.0.0.1 --port 9889
@@ -193,8 +199,9 @@ terminal. The status response identifies the tmux backend and reports whether
 the `claude` CLI is available; it does not authenticate providers.
 
 The doctor is read-only. It prints PASS/WARN/FAIL results and exits non-zero
-while any FAIL remains. The expected remaining WARN is the untouched system
-Python 3.10.12; CAO runs in its isolated Python 3.13 tool environment.
+while any FAIL remains. Expected WARNs include the untouched system Python,
+the blocked Worker, the OpenCode v2 and 9p incompatibilities, and a feature
+branch when in use; CAO runs in its isolated Python 3.13 tool environment.
 
 No agent is launched by any of these commands. Launching a Supervisor session
 requires explicit operator authorization and is a later phase.
@@ -211,23 +218,26 @@ orches-agents/
 ├── docs/
 │   ├── architecture.md       # components, trust boundaries, data flow
 │   ├── model-routing.md      # model identifiers and verification status
+│   ├── review-contract.md    # evidence-based review output
 │   ├── roadmap.md            # phased plan with acceptance criteria
 │   └── setup.md              # installation record, operations, rollback
 ├── profiles/
 │   ├── supervisor.md         # Codex Supervisor (orchestration only)
 │   ├── planner.md            # Codex Planner (read-only)
 │   ├── worker.md             # OpenCode Worker (write scope; not installed)
+│   ├── reviewer.md           # independent read-only Reviewer
 │   └── codex/
 │       ├── orches_supervisor.config.toml   # Codex security layer
-│       └── orches_planner.config.toml      # Codex security layer
+│       ├── orches_planner.config.toml      # Codex security layer
+│       └── orches_reviewer.config.toml     # Codex security layer
 ├── scripts/
 │   ├── cao-env.sh            # pin CAO_HOME_DIR; install Codex layers
 │   └── doctor.sh             # read-only environment diagnostics
 └── .gitignore
 ```
 
-The Worker profile exists but is not installed; the Reviewer profile, workflows,
-and gate scripts will be added only in their respective phases.
+The Worker profile exists but is not installed; workflows and gate scripts
+remain future work.
 
 ## Engineering principles
 
@@ -253,6 +263,7 @@ and gate scripts will be added only in their respective phases.
 
 - [Architecture](docs/architecture.md)
 - [Model routing and verification](docs/model-routing.md)
+- [Review contract](docs/review-contract.md)
 - [Roadmap](docs/roadmap.md)
 - [Setup and environment audit](docs/setup.md)
 - [Agent instructions](AGENTS.md)
@@ -275,8 +286,7 @@ and gate scripts will be added only in their respective phases.
 ## Roadmap
 
 Phase 02 is complete, and Phase 03 is in progress: the Supervisor and Planner
-profiles exist, are installed, and are validated. The Worker profile is written
-and validated but cannot be installed until its two upstream blockers are
-resolved. The Reviewer profile is the remaining Phase 03 work, followed by a
-first authorized orchestration run in Phase 04. No agent has been launched yet.
+and Reviewer profiles exist, are installed, and are validated. The Worker profile
+is written and validated but cannot be installed until its two upstream blockers
+are resolved. A first authorized orchestration run remains future work.
 See [docs/roadmap.md](docs/roadmap.md).

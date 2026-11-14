@@ -412,6 +412,31 @@ No files were written outside the repository. `~/.aws/opencode` was not created,
 `~/.aws` was not modified, no CAO package file was touched, and no provider
 authentication was changed.
 
+### 2.6 TASK 05 Reviewer
+
+Installed `profiles/reviewer.md` with `bash scripts/cao-env.sh cao install
+./profiles/reviewer.md` and installed its named layer with
+`bash scripts/cao-env.sh codex-install`. Local `reviewer` shadows the CAO
+built-in. The store copy and all three installed layer copies match their
+repository sources; layers have mode `0600`. Supervisor and Planner sources and
+installed copies were unchanged; the Worker remains uninstalled.
+
+Schema validation, resolved `fs_read`/`fs_list` permissions, explicit
+`gpt-6.1-terra`/`xhigh`, and the built command were checked without starting a
+session. The command uses `--profile orches_reviewer` without `--yolo` or
+injected MCP overrides. A no-inference sandbox test read `README.md`, denied a
+disposable repository write with `EROFS`, and denied socket creation with
+`EPERM`; the host could connect to the test listener. Approval-policy behavior,
+model behavior, and actual review independence were not tested.
+
+Absence of injected MCP overrides does not prove the runtime has no MCP
+servers: base Codex configuration and CAO plugins can supply them, and MCP
+subprocesses may run outside the sandbox. A synthetic test showed that an empty
+`mcp_servers` map does not clear inherited servers. Audit effective inherited
+configuration before authorizing a session; total delegation and automatic
+network denial remain unverified. The Reviewer contract is documented in
+[review-contract.md](review-contract.md).
+
 ## 3. Start, stop, and access
 
 All CAO commands must resolve the pinned runtime directory. Wrap them:
@@ -473,6 +498,7 @@ tunnel without adding authentication.
    bash scripts/cao-env.sh codex-install
    bash scripts/cao-env.sh cao install ./profiles/supervisor.md
    bash scripts/cao-env.sh cao install ./profiles/planner.md
+   bash scripts/cao-env.sh cao install ./profiles/reviewer.md
    bash scripts/cao-env.sh cao config set agents.roles.planner '["fs_read","fs_list"]'
    ```
 
@@ -486,13 +512,15 @@ These steps remove only components installed by this project. They do not touch
 provider CLIs, provider authentication, `/usr/bin/tmux`, or user tmux sessions.
 
 ```bash
-# Remove the two project-owned Codex layers.
+# Remove the three project-owned Codex layers.
 rm -f "$HOME/.codex/orches_supervisor.config.toml"
 rm -f "$HOME/.codex/orches_planner.config.toml"
+rm -f "$HOME/.codex/orches_reviewer.config.toml"
 
 # Remove the installed CAO profiles (or use 'cao profile remove <name>').
 rm -f "$HOME/.local/state/orches-agents/cao/agent-store/supervisor.md"
 rm -f "$HOME/.local/state/orches-agents/cao/agent-store/planner.md"
+rm -f "$HOME/.local/state/orches-agents/cao/agent-store/reviewer.md"
 
 # Remove CAO and its isolated environment (also removes its four entry points).
 uv tool uninstall cli-agent-orchestrator
@@ -531,10 +559,10 @@ CAO's data directory was relocated in TASK 03. The active home is:
 | `~/.local/state/orches-agents/cao/db/` | Local session/terminal state. |
 | `~/.local/state/orches-agents/cao/logs/` | Server logs and terminal snapshots. |
 | `~/.local/state/orches-agents/cao/logs/terminal/` | Terminal snapshots and scrollback on teardown. |
-| `~/.local/state/orches-agents/cao/agent-store/` | Installed agent profiles (`supervisor.md`, `planner.md`). |
+| `~/.local/state/orches-agents/cao/agent-store/` | Installed agent profiles (`supervisor.md`, `planner.md`, `reviewer.md`). |
 | `~/.local/state/orches-agents/cao/settings.json` | CAO settings, including the custom `planner` role. |
 | `~/.local/state/orches-agents/backups/` | Timestamped backups taken before TASK 03 edits. |
-| `~/.codex/<name>.config.toml` | Named Codex profile layers (`orches_supervisor`, `orches_planner`), mode `0600`. |
+| `~/.codex/<name>.config.toml` | Named Codex profile layers (`orches_supervisor`, `orches_planner`, `orches_reviewer`), mode `0600`. |
 | `~/.aws/opencode/` | **Deferred exception, still unresolved.** CAO-managed OpenCode configuration. The path is hardcoded in CAO 2.5.3 (`constants.OPENCODE_CONFIG_DIR`) with no environment override and does **not** follow `CAO_HOME_DIR`. On this host it is a 9p mount where POSIX modes are not stored. Not created; the Worker was not installed. |
 | `~/.local/share/opencode/` | Personal OpenCode data: `auth.json` (mode `0600`), the session database, and logs. **Shared with any CAO-managed OpenCode process**, which is a further reason the Worker was not installed. |
 
@@ -580,9 +608,9 @@ confidential and redact before sharing.
 
 ## 7. Provider-specific notes
 
-### Codex (Supervisor and Planner — active)
+### Codex (Supervisor, Planner and Reviewer)
 
-The two active profiles use the Codex provider. Both rely on a **named Codex
+The three profiles use the Codex provider. All rely on a **named Codex
 profile layer** for their security floor, because CAO otherwise launches Codex
 with `--yolo`, which disables Codex's own sandbox.
 
@@ -623,9 +651,10 @@ separate files.
 | --- | --- | --- |
 | `profiles/supervisor.md` | `codexProfile: orches_supervisor` | `~/.codex/orches_supervisor.config.toml` |
 | `profiles/planner.md` | `codexProfile: orches_planner` | `~/.codex/orches_planner.config.toml` |
+| `profiles/reviewer.md` | `codexProfile: orches_reviewer` | `~/.codex/orches_reviewer.config.toml` |
 
 Reasoning effort is set per agent in the profile's `codexConfig`
-(`model_reasoning_effort`), not in the shared layers, so the two agents can
+(`model_reasoning_effort`), not in the shared layers, so the agents can
 differ without duplicating the security floor.
 
 **Verified behavior (no model request):**
@@ -720,6 +749,12 @@ isolated interpreter, the active tmux path, and the TASK 03 additions:
   `sandbox_mode = "read-only"` with `approval_policy = "never"`;
 - neither profile's `allowedTools` contains `*`.
 
+TASK 05 adds Reviewer schema, exact frontmatter policy, local-store equality,
+and owner-only layer equality checks. The exact policy rejects wildcard
+allowlists, missing named layers (which cause `--yolo`), incorrect model or
+reasoning, and delegation grants. These are configuration checks, not a runtime
+launch gate; invocation overrides and inherited MCP servers remain possible.
+
 TASK 04 added Worker checks:
 
 - `profiles/worker.md` passes `cao profile validate`;
@@ -811,12 +846,12 @@ section 7.
 - The CAO home contains local state created before this task's final
   configuration; nothing was migrated from the old `~/.aws` home, so any prior
   session history there is inaccessible to the pinned configuration.
-- Both Codex profiles are validated and their launch commands were inspected,
+- All three Codex profiles are validated and their launch commands were inspected,
   but **no agent has executed a real turn**. Terminal readiness detection,
   model behavior, and reasoning-effort support are unverified. See
   [model-routing.md](model-routing.md).
-- The Worker profile exists and validates, but is not installed. No Reviewer
-  profile exists yet.
+- The Worker profile exists and validates, but is not installed. Reviewer
+  runtime independence and inherited MCP isolation remain unverified.
 
 ## 11. Security notes
 

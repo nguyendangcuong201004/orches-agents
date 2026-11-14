@@ -96,7 +96,8 @@ and any coding task.
 
 **Status:** In progress. TASK 03 configured and validated the Supervisor and
 Planner. TASK 04 wrote and validated the Worker profile but could not install it:
-two upstream limitations block it. The Reviewer remains.
+two upstream limitations block it. TASK 05 installed the Reviewer; its runtime
+MCP isolation and independent review remain unverified.
 
 **Goal:** define least-privilege profiles for the Supervisor, Planner, Worker,
 and Reviewer and validate them with the installed CAO version.
@@ -139,29 +140,37 @@ and Reviewer and validate them with the installed CAO version.
   and `#max` pin, no wildcard, no `@cao-mcp-server`, plus WARNs for both
   blockers. Each guard was negative-tested.
 
+**TASK 05 — Independent Reviewer (configuration and sandbox tested):**
+
+- Installed `profiles/reviewer.md` and `orches_reviewer`, with explicit model,
+  `xhigh`, and `fs_read`/`fs_list`; no profile-declared MCP server.
+- CAO validation and command inspection passed without inference. A sandbox
+  probe read the repository, denied a write and denied a network socket.
+- The [review contract](review-contract.md) binds verdicts to immutable
+  revisions. Runtime independence and inherited MCP restrictions remain untested.
+
 **Remaining work:**
 
 1. Resolve the two OpenCode blockers with an operator decision — upgrade CAO to
    a release with the v2 `mini --standalone` path, install an OpenCode v1 CLI
    for CAO's use, or switch the Worker to a Codex provider with a read-only
    sandbox. See [model-routing.md §5](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
-2. Create the Reviewer profile (Codex, its own read-only `codexProfile`).
+2. Verify Reviewer runtime MCP isolation and separate-session independence.
 3. Verify the delegation ceiling with the Worker and Reviewer installed.
-4. Document installation commands and any provider-specific limitations.
 
 **Acceptance criteria:**
 
 - [x] The Supervisor and Planner profiles validate with the installed CAO.
 - [x] The Worker profile validates with the installed CAO version.
-- [ ] The Reviewer profile validates with the installed CAO version.
+- [x] The Reviewer profile validates with the installed CAO version.
 - [x] The Supervisor's Codex layer cannot be replaced by `--yolo`: no wildcard
       allowlist, and the built launch command uses `--profile`.
 - [x] The Planner cannot write through Codex: read-only sandbox verified, and it
       declares no orchestration MCP servers.
 - [ ] Supervisor delegation ceiling permits worker/reviewer profiles but not
       unrestricted tools.
-- [ ] Planner and Reviewer cannot write to the repository by policy.
-- [ ] Reviewer avoids CAO's default `--yolo` and uses a read-only Codex sandbox.
+- [x] Planner and Reviewer shell sandbox probes deny repository writes.
+- [x] Reviewer avoids CAO's default `--yolo` and uses a read-only Codex sandbox.
 - [x] No API keys, tokens, or auth files are committed.
 - [x] The configured model identifiers appear in the providers' catalogs; the
       Worker model exists but is rate-limited (HTTP 429).
@@ -252,7 +261,7 @@ workflow.
 
 1. Generate a review bundle: diff, commits, gate output, task context.
 2. Run the Codex Reviewer with a read-only sandbox.
-3. Define a structured verdict format and map it to run states.
+3. Map the existing structured verdict contract to run states.
 4. Route findings to the responsible worker within the retry budget.
 5. Prepare a pull request only after the human approves the exact revision.
 6. Require a human merge; record the approval and merge commit.

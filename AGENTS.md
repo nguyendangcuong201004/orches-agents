@@ -78,11 +78,19 @@ TASK 04 configured the OpenCode Worker but deliberately did not install it:
   `~/.aws/opencode` (a 9p Windows mount that cannot hold POSIX modes), and it
   launches OpenCode v1 flags that the installed v2.3.0 CLI rejects.
 
+TASK 05 configured and installed the independent Codex **Reviewer**
+(`profiles/reviewer.md`) with `fs_read`, `fs_list`, no declared MCP server,
+`orches_reviewer`, and explicit `gpt-6.1-terra`/`xhigh` routing. Its shell
+sandbox was tested without inference. The built command injects no MCP server,
+but inherited Codex or plugin configuration can still supply one; do not claim
+the complete runtime has no MCP access or automatic network access until that
+boundary is independently verified. See `docs/review-contract.md`.
+
 Do not install the Worker profile, and do not work around either blocker without
-an explicit operator decision. Do not create the Reviewer profile, orchestration
-workflows, or gate scripts without an explicit new task. Do not launch an agent
-session. The next task is **TASK 05 — Configure Independent Codex Reviewer**, to
-be started only when requested.
+an explicit operator decision. Do not create orchestration workflows or gate
+scripts without an explicit new task. Do not launch an agent session without
+explicit authorization. The recommended next task is **Resolve CAO/OpenCode
+Compatibility and Runtime Isolation**, only when requested.
 
 Operational boundaries for the installed runtime:
 

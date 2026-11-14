@@ -1,0 +1,5 @@
+# Named security layer for profiles/reviewer.md. Installed by cao-env.sh.
+# Do not add a wildcard to allowedTools: CAO would bypass this layer.
+sandbox_mode = "read-only"
+approval_policy = "never"
+web_search = "disabled"

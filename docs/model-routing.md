@@ -15,7 +15,8 @@ tested system:
 One inference request was attempted during TASK 03: a single probe against the
 free OpenCode tier, which returned HTTP 429 and produced no output (see
 §3.2). No further inference was attempted in TASK 04. No paid request was made,
-and no Codex model request was made at all. Nothing in TASK 03 or TASK 04 is
+and no Codex model request was made at all. TASK 05 also made no inference
+request. Nothing in TASK 03, TASK 04, or TASK 05 is
 **model-tested**.
 
 ## 1. Active routing
@@ -24,15 +25,18 @@ and no Codex model request was made at all. Nothing in TASK 03 or TASK 04 is
 | --- | --- | --- | --- | --- |
 | Supervisor | Codex CLI | `gpt-6.1-terra` | `medium` | `codexProfile: orches_supervisor` (read-only sandbox, `approval_policy = "never"`) |
 | Planner | Codex CLI | `gpt-6.1-terra` | `xhigh` | `codexProfile: orches_planner` (same floor, no MCP servers) |
+| Reviewer | Codex CLI | `gpt-6.1-terra` | `xhigh` | `codexProfile: orches_reviewer`; explicit read-only allowlist; inherited MCP caveat below |
 | Worker | OpenCode CLI | `opencode/deepseek-v4.1-flash-free` | `max` variant | OpenCode `permission:` frontmatter (no wildcard, no MCP orchestration tools). Not installed; see §5. |
 
 Source of truth:
 
 - `profiles/supervisor.md` — `provider`, `model`, `codexProfile`, `codexConfig.model_reasoning_effort`.
 - `profiles/planner.md` — the same fields with a higher reasoning effort.
+- `profiles/reviewer.md` — explicit model, effort, security layer and tool ceiling.
 - `profiles/worker.md` — `provider`, `model` (with the `#max` variant), `allowedTools`.
 - `profiles/codex/orches_supervisor.config.toml` and
-  `profiles/codex/orches_planner.config.toml` — the security floor, installed to
+  `profiles/codex/orches_planner.config.toml` and
+  `profiles/codex/orches_reviewer.config.toml` — the security floor, installed to
   `$CODEX_HOME` by `bash scripts/cao-env.sh codex-install`.
 
 Planner reasoning effort is higher than the Supervisor's on purpose: planning
@@ -56,16 +60,33 @@ The Worker deliberately uses the **free** tier. `opencode/deepseek-v4.1-flash`
 profile loses the `-free` suffix or the `#max` pin, so a silent move to a paid
 model or a dropped variant cannot pass review.
 
-The Reviewer is still unconfigured and remains planned for a later task. It is
-expected to reuse the Codex provider but needs its own named `codexProfile`; it
-must not share the Supervisor's layer, because the Supervisor profile grants CAO
-orchestration tools.
+## 2a. Reviewer (installed, no inference)
 
-## 2a. Future roles (not configured)
+The Reviewer has separate instructions, `orches_reviewer`, explicit `fs_read`
+and `fs_list`, and no declared MCP server. CAO validation and local store
+discovery passed. CAO's command builder preserved `--profile orches_reviewer`,
+`--model gpt-6.1-terra` and `model_reasoning_effort="xhigh"`, with no bypass
+flag or MCP overrides. CAO permits a caller to override the model per launch;
+the pin is the default, not a hard runtime ceiling.
 
-| Role | Planned provider | Planned model | Status |
-| --- | --- | --- | --- |
-| Reviewer | Codex CLI | `gpt-6.1-terra` (`xhigh`) | **Not created.** Planned for a later task. |
+The installed layer matches its repository copy with mode `0600`. A command run
+with `codex --profile orches_reviewer sandbox` read `README.md`, failed to write
+a disposable repository file with `EROFS`, and failed to create a network socket
+with `EPERM`. A listener was reachable from the host as a positive control.
+An explicit `workspace-write` override allowed a disposable repository write,
+confirming that the normal read-only profile layer controls the shell probe.
+`approval_policy = "never"` and `web_search = "disabled"` are configured but
+their model-turn behavior was not tested. No agent session or inference ran.
+
+**Important MCP limitation:** the command injects no MCP overrides, but Codex
+merges inherited base configuration and CAO can inject plugin MCP servers.
+An isolated synthetic test confirmed `mcp_servers = {}` does not erase a
+base-config server. MCP processes can run outside the shell sandbox; neither
+total delegation denial nor total automatic-network denial is established for
+an actual session. Before authorizing a Reviewer session, independently audit
+effective inherited MCP/plugin configuration without exposing credentials.
+The doctor checks repository policy, not runtime launch overrides or inherited
+configuration. See [review-contract.md](review-contract.md).
 
 ## 3. Verification performed
 
