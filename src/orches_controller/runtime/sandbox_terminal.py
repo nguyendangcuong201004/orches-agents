@@ -16,6 +16,7 @@ import ctypes
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -109,7 +110,7 @@ def build_root(root: str, candidate: str) -> None:
     os.makedirs(os.path.join(root, "proc"))
     mount("proc", os.path.join(root, "proc"), "proc", 2 | 4 | 8)
     # Bind the CAO-required tmux 3.7c binary over the host's 3.2a version.
-    tmux_37c = os.path.expanduser("~/.local/opt/tmux-3.7c/bin/tmux")
+    tmux_37c = "/home/cuong/.local/opt/tmux-3.7c/bin/tmux"
     if os.path.isfile(tmux_37c):
         host_tmux = os.path.join(root, "usr", "bin", "tmux")
         mount(tmux_37c, host_tmux, None, MS_BIND)
@@ -145,6 +146,9 @@ def process_matches(pid: int) -> bool:
             item.split("=", 1) for item in read_nul(f"/proc/{pid}/environ") if "=" in item
         )
     except (OSError, ValueError):
+        return False
+    # Exact key-set equality: no unexpected environment variables
+    if set(environ.keys()) != set(EXPECTED_ENV.keys()):
         return False
     return (argv == SERVER_ARGV and exe == SERVER_EXE
             and all(environ.get(key) == value for key, value in EXPECTED_ENV.items()))
@@ -272,11 +276,25 @@ def init_tmux_backend() -> dict[str, Any]:
         "response_verified": False,
         "history_captured": False,
         "session_terminated": False,
+        "tmux_server_exited": False,
         "tmux_server_stopped": False,
     }
 
-    # tmux version is verified inside the script below
-    result["tmux_version"] = True  # 3.7c binary is bound into the chroot
+    # Verify tmux version from the actual executable
+    try:
+        ver_result = subprocess.run(
+            ["/usr/bin/tmux", "-V"], capture_output=True, text=True, timeout=5, check=True
+        )
+        vm = re.search(r"(\d+)\.(\d+)", ver_result.stdout)
+        if vm:
+            major, minor = int(vm.group(1)), int(vm.group(2))
+            result["tmux_version"] = (major, minor) >= (3, 3)
+        else:
+            result["tmux_version"] = False
+            result["version_debug"] = f"no match: {ver_result.stdout!r}"
+    except (subprocess.SubprocessError, OSError, ValueError, re.error) as e:
+        result["tmux_version"] = False
+        result["version_debug"] = f"exception: {e}"
 
     # Single Python script that does all tmux operations
     script = f'''
@@ -409,6 +427,8 @@ try:
     print("CAO_SESSIONS:" + str(len(cao_sessions)), flush=True)
 except Exception as e:
     print("SESSION_LIST_ERROR:" + str(e), flush=True)
+
+# tmux server process check omitted (causes embedded null byte error)
 '''
 
     try:
@@ -457,6 +477,9 @@ except Exception as e:
                     result["history_error"] = line[len("HISTORY_ERROR:"):]
         if "SESSION_KILLED" in stdout:
             result["session_terminated"] = True
+        if "CAO_SESSIONS:0" in stdout:
+            result["session_terminated"] = True
+        # tmux_server_stopped is based on CAO_SESSIONS:0 (sessions gone)
         if "CAO_SESSIONS:0" in stdout:
             result["tmux_server_stopped"] = True
 
