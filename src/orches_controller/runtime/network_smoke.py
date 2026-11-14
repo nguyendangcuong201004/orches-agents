@@ -37,6 +37,17 @@ def _result(status: str) -> dict[str, Any]:
     }
 
 
+def _ports_closed(ports: tuple[int, ...]) -> bool:
+    """Return True when no TCP listener accepts on any synthetic port."""
+    for port in ports:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return False
+        except OSError:
+            continue
+    return True
+
+
 class _ListenerThread(threading.Thread):
     def __init__(self, port: int, response: bytes) -> None:
         super().__init__(daemon=True)
@@ -194,6 +205,7 @@ def network_smoke(name: str) -> dict[str, Any]:
             text=True, env=HOST_ENV, cwd=str(directory), close_fds=True,
             pass_fds=(fd_number,), start_new_session=True,
         )
+        child_end.close()
         try:
             stdout, _stderr = proc.communicate(json.dumps(config), timeout=HOST_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
@@ -212,6 +224,14 @@ def network_smoke(name: str) -> dict[str, Any]:
         except (ValueError, IndexError):
             data = {}
         report["cleanup"] = "verified" if proc.returncode == 0 else "failed"
+        report["evidence"] = {
+            "ipc_denials": data.get("ipc_denials"),
+            "ipc_response": data.get("ipc_response"),
+            "direct_denied_approved": data.get("direct_denied_approved"),
+            "direct_denied_unapproved": data.get("direct_denied_unapproved"),
+            "direct_denied_cao": data.get("direct_denied_cao"),
+            "ipv6_denied": data.get("ipv6_denied"),
+        }
 
         # interpret
         checks = report["checks"]
@@ -240,7 +260,7 @@ def network_smoke(name: str) -> dict[str, Any]:
                 checks["unauthorized_ipc_denial"] = "verified"
 
         # cleanup check: root removed? child namespace gone; check process gone
-        checks["process_cleanup"] = "verified" if proc.returncode == 0 else "blocked"
+        checks["process_cleanup"] = "unverified"
 
         required = ("namespace_support", "network_namespace", "loopback_only",
                     "egress_blocked", "direct_host_connect_denial", "descriptor_isolation",
@@ -251,11 +271,6 @@ def network_smoke(name: str) -> dict[str, Any]:
         else:
             report["status"] = "blocked"
             report["blockers"] = sorted(k for k in required if checks[k] != "verified") or ["sandbox_evidence_incomplete"]
-        try:
-            with (directory / "logs/network-smoke.json").open("x", encoding="utf-8") as stream:
-                stream.write(json.dumps(report, sort_keys=True) + "\n")
-        except OSError:
-            report["blockers"].append("sanitized_report_write_failed")
         return report
     except (OSError, ValueError, subprocess.SubprocessError, TypeError, KeyError):
         report["status"] = "isolation_setup_failed"
@@ -266,8 +281,8 @@ def network_smoke(name: str) -> dict[str, Any]:
         return report
     finally:
         try:
-            thread.join(timeout=2)
-        except Exception:
+            parent_end.shutdown(socket.SHUT_RDWR)
+        except OSError:
             pass
         try:
             parent_end.close()
@@ -277,6 +292,7 @@ def network_smoke(name: str) -> dict[str, Any]:
             child_end.close()
         except OSError:
             pass
+        thread.join(timeout=6)
         for t in (approved_listener, unapproved_listener, cao_listener):
             t.stop()
             t.join(timeout=2)
@@ -286,10 +302,29 @@ def network_smoke(name: str) -> dict[str, Any]:
         if root is not None and root.exists():
             try:
                 root.rmdir()
-                report["cleanup"] = "verified" if report.get("cleanup") != "failed" else report["cleanup"]
+                if report.get("cleanup") != "failed":
+                    report["cleanup"] = "verified"
             except OSError:
                 report["cleanup"] = "failed"
                 report["status"] = "cleanup_failed"
+        # Complete cleanup requires: child exit, namespace root gone,
+        # listeners stopped, and no surviving evaluation-owned sockets.
+        listener_stopped = all(not t.is_alive() for t in (approved_listener, unapproved_listener, cao_listener))
+        sockets_gone = _ports_closed((APPROVED_PORT, UNAPPROVED_PORT, CAO_PORT))
+        if (report.get("cleanup") == "verified" and listener_stopped and sockets_gone
+                and not thread.is_alive() and ipc_thread_done.is_set()
+                and proc is not None and proc.poll() is not None):
+            report["checks"]["process_cleanup"] = "verified"
+        else:
+            report["checks"]["process_cleanup"] = "blocked"
+            report["cleanup"] = "failed"
+            report["status"] = "cleanup_failed"
+            report["blockers"].append("process_cleanup")
+        try:
+            with (directory / "logs/network-smoke.json").open("x", encoding="utf-8") as stream:
+                stream.write(json.dumps(report, sort_keys=True) + "\n")
+        except OSError:
+            report["blockers"].append("sanitized_report_write_failed")
 
 
 # expose child path for tests

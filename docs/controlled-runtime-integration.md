@@ -194,3 +194,41 @@ owned cleanup. It makes no model calls and does not start CAO.
 ```bash
 python3.13 -m orches_controller.runtime network-smoke --name eval-net-01
 ```
+
+## TASK 07B.6 — Offline OpenCode Worker preparation
+
+`worker-preflight` inspects the installed OpenCode CLI offline. It never
+launches inference, contacts a provider or reads credentials.
+
+```bash
+python3.13 -m orches_controller.runtime worker-preflight
+```
+
+### Verified findings
+
+- Executable: `/home/cuong/.opencode/bin/opencode`, ELF x86-64,
+  SHA-256 `2e0e4656521ca56e5ba16a00d48429958b8105b3fa6466710a4350e68759381f`.
+- Version: `opencode v2.3.0`; Node.js 22.23.4 is installed.
+- Non-interactive interfaces: `opencode run` and `opencode mini`; both accept
+  `--model`; `mini` accepts `--agent`; global `--standalone` is available.
+- Proposed project-owned configuration: `config/opencode-worker.json` records
+  `opencode/deepseek-v4.1-flash-free#max`, `agent: build`, empty `mcp`
+  and `plugin`, and intended `bash`, `task`, `webfetch` denials. The installed
+  CLI schema and effective permissions have not been validated.
+
+### Not verified / blockers
+
+- Effective tool permissions, MCP/plugin/hook discovery at runtime, first-run
+  initialization, provider transport, authentication and stop/interruption
+  behavior are not established by offline help introspection.
+- No provider egress adapter exists. The synthetic IPC channel is not an HTTP
+  proxy and does not carry OpenCode provider traffic.
+- Real authentication requires isolated operator provisioning.
+- One-use human authorization is not implemented because no durable trusted
+  signing key is available. Live authorization remains disabled.
+- The in-memory authorization example does not atomically consume approvals,
+  verify operator identity, or constitute a trusted authorization service.
+- Cost enforcement needs a measured provider usage feed or a hard process/time
+  stop; it is not yet implemented.
+
+`runtime_allowed` remains `false` and `actual_model_calls` remains `0`.

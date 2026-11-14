@@ -206,85 +206,68 @@ def main():
         "relay_attempt": False,
     }
 
-    # approved request
+    # approved request: bind request_id and expected synthetic body
     try:
         req = {"request_id": "req-approved", "operation": "synthetic_probe", "target": "approved_fixture"}
         ipc_send(sock, req)
         resp = ipc_recv(sock, 5.0)
-        if isinstance(resp, dict) and resp.get("status") == "ok" and resp.get("response"):
+        if (isinstance(resp, dict) and set(resp) == {"request_id", "status", "response"}
+                and resp.get("status") == "ok"
+                and resp.get("request_id") == "req-approved"
+                and resp.get("response") == "SYNTHETIC_IPC_OK"):
             ipc_approved = True
             ipc_response = resp.get("response")
     except OSError:
         ipc_approved = False
 
+    def rejection_ok(request_id, error):
+        resp = ipc_recv(sock, 5.0)
+        return resp == {"status": "rejected", "request_id": request_id, "error": error}
+
     # unknown operation
     try:
         ipc_send(sock, {"request_id": "req-1", "operation": "unknown_op", "target": "approved_fixture"})
-        resp = ipc_recv(sock, 5.0)
-        if isinstance(resp, dict) and resp.get("status") == "rejected":
-            denials["unknown_operation"] = True
-        elif resp is None:
-            denials["unknown_operation"] = True
+        denials["unknown_operation"] = rejection_ok("req-1", "unknown_operation")
     except OSError:
-        denials["unknown_operation"] = True
+        denials["unknown_operation"] = False
 
     # unknown target
     try:
         ipc_send(sock, {"request_id": "req-2", "operation": "synthetic_probe", "target": "evil"})
-        resp = ipc_recv(sock, 5.0)
-        if isinstance(resp, dict) and resp.get("status") == "rejected":
-            denials["unknown_target"] = True
-        elif resp is None:
-            denials["unknown_target"] = True
+        denials["unknown_target"] = rejection_ok("req-2", "unknown_target")
     except OSError:
-        denials["unknown_target"] = True
+        denials["unknown_target"] = False
 
     # extra field
     try:
         ipc_send(sock, {"request_id": "req-3", "operation": "synthetic_probe", "target": "approved_fixture", "extra": "x"})
-        resp = ipc_recv(sock, 5.0)
-        if isinstance(resp, dict) and resp.get("status") == "rejected":
-            denials["extra_field"] = True
-        elif resp is None:
-            denials["extra_field"] = True
+        denials["extra_field"] = rejection_ok("req-3", "extra_field")
     except OSError:
-        denials["extra_field"] = True
+        denials["extra_field"] = False
 
     # oversized
     try:
-        big = {"request_id": "req-4", "operation": "synthetic_probe", "target": "approved_fixture", "padding": "A" * 5000}
-        # this has extra field too; instead send oversized via huge request_id within schema? request_id max 128; use raw
         raw = b'{"request_id":"' + b"A" * 5000 + b'","operation":"synthetic_probe","target":"approved_fixture"}\n'
         sock.sendall(raw)
         resp = ipc_recv(sock, 5.0)
-        if isinstance(resp, dict) and resp.get("status") == "rejected":
-            denials["oversized"] = True
-        elif resp is None:
-            denials["oversized"] = True
+        denials["oversized"] = resp == {"status": "rejected", "error": "oversized_request"}
     except OSError:
-        denials["oversized"] = True
+        denials["oversized"] = False
 
     # invalid encoding
     try:
         sock.sendall(b"\xff\xfe\x00\n")
         resp = ipc_recv(sock, 5.0)
-        if isinstance(resp, dict) and resp.get("status") == "rejected":
-            denials["invalid_encoding"] = True
-        elif resp is None:
-            denials["invalid_encoding"] = True
+        denials["invalid_encoding"] = resp == {"status": "rejected", "error": "invalid_encoding"}
     except OSError:
-        denials["invalid_encoding"] = True
+        denials["invalid_encoding"] = False
 
     # relay attempt
     try:
         ipc_send(sock, {"request_id": "req-6", "operation": "relay", "target": "approved_fixture", "destination": "127.0.0.1:80"})
-        resp = ipc_recv(sock, 5.0)
-        if isinstance(resp, dict) and resp.get("status") == "rejected":
-            denials["relay_attempt"] = True
-        elif resp is None:
-            denials["relay_attempt"] = True
+        denials["relay_attempt"] = rejection_ok("req-6", "extra_field")
     except OSError:
-        denials["relay_attempt"] = True
+        denials["relay_attempt"] = False
 
     try:
         sock.close()

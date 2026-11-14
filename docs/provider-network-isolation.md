@@ -145,3 +145,24 @@ advisory policy.
 - Real provider egress and authentication.
 - Real OpenCode process containment.
 - Kernel-level firewall/egress filtering for real providers.
+
+## TASK 07B.6 OpenCode transport gap
+
+TASK 07B.6 remains partial. The current framing code rejects multiple frames
+received together, but does not reliably reject pipelining split across
+separate receives. Its timeout is per socket operation rather than an absolute
+message deadline. Do not treat it as a hardened production IPC boundary.
+The synthetic Worker checks explicit rejection replies and the expected
+success body; response validation and transport failure classification are not
+yet consistently integrated into both sides of the production protocol.
+
+The synthetic IPC channel is a parent-owned Unix socketpair for fixed synthetic
+JSON requests. It is not an HTTP/HTTPS proxy and cannot carry OpenCode's real
+provider transport without a separate adapter. No credential-bearing proxy is
+implemented. Real provider networking remains blocked.
+
+OpenCode 2.3.0 requires provider authentication and HTTPS transport that the
+current controlled IPC boundary does not provide. A future adapter must bind
+one approved provider endpoint, stream responses, verify TLS, isolate
+credentials and enforce an egress deny-by-default policy. Until then a
+successful synthetic exchange is not proof of real provider connectivity.

@@ -11,12 +11,14 @@ from .layout import prepare
 from .lifecycle import exercise
 from .network_smoke import network_smoke
 from .terminal import terminal_smoke
+from .worker_preflight import worker_preflight
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Candidate runtime assessment; never launches agents")
     parser.add_argument("action", choices=("assess", "prepare", "infrastructure-smoke", "fixture-smoke",
-                                           "candidate-health", "terminal-smoke", "network-smoke"))
+                                           "candidate-health", "terminal-smoke", "network-smoke",
+                                           "worker-preflight"))
     parser.add_argument("--name", help="new evaluation name, required for prepare and health actions")
     args = parser.parse_args()
     if args.action in ("prepare", "infrastructure-smoke", "candidate-health", "terminal-smoke", "network-smoke") and not args.name:
@@ -36,6 +38,8 @@ def main() -> int:
             result = terminal_smoke(args.name)
         elif args.action == "network-smoke":
             result = network_smoke(args.name)
+        elif args.action == "worker-preflight":
+            result = worker_preflight()
         else:
             result = exercise()
         print(json.dumps(result, sort_keys=True, separators=(",", ":")))

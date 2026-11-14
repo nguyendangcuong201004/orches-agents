@@ -1,0 +1,13 @@
+{
+  "model": "opencode/deepseek-v4.1-flash-free#max",
+  "agent": "build",
+  "permission": {
+    "edit": "allow",
+    "write": "allow",
+    "bash": "deny",
+    "task": "deny",
+    "webfetch": "deny"
+  },
+  "mcp": {},
+  "plugin": []
+}

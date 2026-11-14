@@ -402,3 +402,11 @@ workflow.
 for a synthetic Worker, direct host-connect denial, controlled Unix socketpair
 IPC with strict schema, descriptor isolation, and owned cleanup. Adds
 `network-smoke` command. `runtime_allowed` remains `false`.
+
+## TASK 07B.6 — Offline OpenCode Worker preparation
+
+**Status: In progress.** Adds IPC framing fixes and behavioral tests, offline
+OpenCode 2.3.0 inspection, a proposed project-owned configuration recording the
+intended model, a preliminary non-executing runtime specification, and
+authorization experiments. Effective configuration, durable one-use approval,
+and provider isolation are not verified. `runtime_allowed` remains `false`.

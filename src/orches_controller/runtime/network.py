@@ -61,6 +61,48 @@ class AdvisoryNetworkPolicy:
             return False
 
 
+IPC_SUCCESS_KEYS = frozenset({"request_id", "status", "response"})
+IPC_REJECTION_KEYS = frozenset({"request_id", "status", "error"})
+
+
+def validate_ipc_response(
+    response: Any,
+    *,
+    request_id: str | None = None,
+    expected_response: str | None = None,
+) -> bool:
+    """Validate an IPC reply against the exact response schema.
+
+    Returns True only for a well-formed reply bound to ``request_id`` and,
+    when ``expected_response`` is supplied, carrying exactly that body.
+    """
+    if not isinstance(response, dict):
+        return False
+    keys = set(response.keys())
+    status = response.get("status")
+    if status == "ok":
+        if keys != IPC_SUCCESS_KEYS:
+            return False
+        if not isinstance(response.get("response"), str) or not response["response"]:
+            return False
+        if expected_response is not None and response["response"] != expected_response:
+            return False
+    elif status == "rejected":
+        if keys != IPC_REJECTION_KEYS:
+            return False
+        error = response.get("error")
+        if not isinstance(error, str) or not error:
+            return False
+    else:
+        return False
+    if request_id is not None:
+        if response.get("request_id") != request_id:
+            return False
+    elif "request_id" not in keys:
+        return False
+    return True
+
+
 def _extract_request_id(raw: bytes) -> str | None:
     try:
         text = raw.decode("utf-8")
@@ -106,28 +148,31 @@ def validate_ipc_request(raw: bytes) -> dict[str, Any]:
 
 def _read_until_newline(conn: socket.socket, max_bytes: int) -> bytes:
     buf = bytearray()
+    hard_limit = max_bytes + 65536
     while True:
         try:
-            chunk = conn.recv(min(4096, max_bytes + 1 - len(buf)))
+            chunk = conn.recv(4096)
         except socket.timeout as exc:
             raise IpcProtocolError("timeout") from exc
         except OSError as exc:
             raise IpcProtocolError("interrupted_connection") from exc
         if not chunk:
             if not buf:
-                raise IpcProtocolError("interrupted_connection")
-            break
+                raise IpcProtocolError("connection_closed")
+            if len(buf) > max_bytes:
+                raise IpcProtocolError("oversized_request")
+            raise IpcProtocolError("premature_eof")
         buf.extend(chunk)
         if b"\n" in buf:
-            line, _, _rest = bytes(buf).partition(b"\n")
+            line, _, rest = bytes(buf).partition(b"\n")
+            if rest:
+                raise IpcProtocolError("protocol_error")
             if len(line) > max_bytes:
                 raise IpcProtocolError("oversized_request")
             return line
-        if len(buf) > max_bytes:
-            raise IpcProtocolError("oversized_request")
-    if len(buf) > max_bytes:
-        raise IpcProtocolError("oversized_request")
-    return bytes(buf)
+        if len(buf) > hard_limit:
+            raise IpcProtocolError("protocol_error")
+    raise IpcProtocolError("premature_eof")
 
 
 def _recv_bounded(conn: socket.socket, max_bytes: int, timeout: float) -> bytes:
@@ -177,7 +222,7 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
             pass
         return
     request_id = request["request_id"]
-    endpoint = TARGET_ENDPOINTS.get(request["target"])
+    endpoint = approved_listener if request["target"] == "approved_fixture" else None
     if endpoint is None:
         response = {"request_id": request_id, "status": "rejected", "error": "unknown_target"}
         try:
@@ -226,10 +271,34 @@ def handle_ipc_connection(conn: socket.socket, *, approved_listener: tuple[str, 
         pass
 
 
+IPC_ERROR_CATEGORIES = {
+    "unknown_operation": "policy_rejected",
+    "unknown_target": "policy_rejected",
+    "extra_field": "policy_rejected",
+    "invalid_encoding": "protocol_error",
+    "invalid_schema": "protocol_error",
+    "oversized_request": "protocol_error",
+    "oversized_response": "protocol_error",
+    "protocol_error": "protocol_error",
+    "premature_eof": "connection_closed",
+    "interrupted_connection": "connection_closed",
+    "connection_closed": "connection_closed",
+    "timeout": "timeout",
+    "endpoint_unreachable": "transport_failed",
+}
+
+
+def classify_ipc_error(code: str) -> str:
+    """Map a specific IPC error code to its enforcement category."""
+    return IPC_ERROR_CATEGORIES.get(code, "protocol_error")
+
+
 __all__ = [
     "APPROVED_ENDPOINT", "DENIED_ENDPOINT", "CAO_LIKE_ENDPOINT",
     "IPC_MAX_REQUEST_BYTES", "IPC_MAX_RESPONSE_BYTES", "IPC_TIMEOUT_SECONDS",
     "ALLOWED_OPERATIONS", "ALLOWED_TARGETS", "TARGET_ENDPOINTS",
+    "IPC_ERROR_CATEGORIES",
     "IpcProtocolError", "AdvisoryNetworkPolicy", "synthetic_listener",
-    "validate_ipc_request", "handle_ipc_connection",
+    "validate_ipc_request", "validate_ipc_response", "handle_ipc_connection",
+    "classify_ipc_error",
 ]
