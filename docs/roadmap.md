@@ -94,39 +94,59 @@ and any coding task.
 
 ## Phase 03 — Agent Profiles and Provider Configuration
 
-**Status:** Planned. Next in sequence.
+**Status:** In progress. TASK 03 configured and validated the Supervisor and
+Planner; Worker and Reviewer remain.
 
 **Goal:** define least-privilege profiles for the Supervisor, Planner, Worker,
-and Reviewer and validate them with the installed CAO version. The next task,
-**TASK 03 — Configure Supervisor and Planner**, starts with the first two
-profiles; Worker and Reviewer follow after those are validated.
+and Reviewer and validate them with the installed CAO version.
 
-**Work:**
+**TASK 03 — Configure Supervisor and Planner (done 2026-11-14):**
 
-1. Create `profiles/` with Markdown/YAML profiles:
-   - planner: Claude Code, read-only planning policy;
-   - worker: OpenCode, write/test scope, configurable model;
-   - reviewer: Codex, read-only sandbox via `codexProfile`;
-   - supervisor: CAO supervisor role, orchestration only.
-2. Verify required fields, role/tool mappings, and delegation ceilings.
-3. Verify OpenCode's installed generation and model identifiers; configure
-   DeepSeek only if the local provider supports the exact model.
-4. Add a Codex reviewer profile file outside the repository (for example under
-   the Codex home) with a read-only sandbox and non-interactive approval policy.
-5. Document installation commands and any provider-specific limitations.
+- Supervisor: Codex CLI, `role: supervisor`, `allowedTools` =
+  `@cao-mcp-server`, `fs_read`, `fs_list`, named `codexProfile`.
+- Planner: Codex CLI, project-defined `role: planner` (`fs_read`, `fs_list`),
+  no `mcpServers`, its own named `codexProfile`.
+- Both Codex layers set `sandbox_mode = "read-only"`,
+  `approval_policy = "never"`, `web_search = "disabled"`.
+- CAO home relocated to `~/.local/state/orches-agents/cao` (ext4, `0700`).
+- Both profiles installed into the CAO agent store and validated.
+- No Codex model request was made: every check used `debug models`,
+  `debug prompt-input`, `mcp list`, or `sandbox`. One free OpenCode probe was
+  attempted and returned HTTP 429 with no output. Model routing and verification
+  status are recorded in [model-routing.md](model-routing.md).
+
+**Remaining work:**
+
+1. Create the Worker profile (OpenCode, write/test scope, verified model) and
+   the Reviewer profile (Codex, its own read-only `codexProfile`).
+2. Verify the Worker's installed OpenCode generation and model identifier, and
+   define behavior when the model is unavailable.
+3. Verify the delegation ceiling with the Worker and Reviewer installed.
+4. Document installation commands and any provider-specific limitations.
 
 **Acceptance criteria:**
 
-- [ ] Every profile validates with the installed CAO version.
+- [x] The Supervisor and Planner profiles validate with the installed CAO.
+- [ ] Every profile (including Worker and Reviewer) validates with the installed
+      CAO version.
+- [x] The Supervisor's Codex layer cannot be replaced by `--yolo`: no wildcard
+      allowlist, and the built launch command uses `--profile`.
+- [x] The Planner cannot write through Codex: read-only sandbox verified, and it
+      declares no orchestration MCP servers.
 - [ ] Supervisor delegation ceiling permits worker/reviewer profiles but not
       unrestricted tools.
 - [ ] Planner and Reviewer cannot write to the repository by policy.
 - [ ] Reviewer avoids CAO's default `--yolo` and uses a read-only Codex sandbox.
-- [ ] No API keys, tokens, or auth files are committed.
-- [ ] Model/provider identifiers are verified, not guessed.
+- [x] No API keys, tokens, or auth files are committed.
+- [x] The configured model identifiers appear in the providers' catalogs; the
+      Worker candidate exists but is rate-limited (HTTP 429).
 - [ ] Profile behavior matrix is documented, including enforcement strength.
 
 **Out of scope:** running real coding tasks.
+
+**Known gaps:** no agent has executed a real turn, so terminal-state detection
+and model behavior are unverified. The planned free Worker model returned HTTP
+429 during a probe; see [model-routing.md](model-routing.md).
 
 ## Phase 04 — Supervisor / Planner / Worker Orchestration
 

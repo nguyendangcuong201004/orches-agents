@@ -56,20 +56,40 @@ Phase 02 installed and validated the local orchestration runtime:
 - `cao-server` verified on `127.0.0.1:9889`; the server was stopped after the
   test
 
-Do not implement Planner, Worker, Reviewer, agent profiles, or orchestration
-workflows. The next task is **TASK 03 — Configure Supervisor and Planner**, to
-be started only when requested.
+TASK 03 configured and validated the first two agent profiles:
+
+- Codex **Supervisor** (`profiles/supervisor.md`) with `@cao-mcp-server`,
+  `fs_read`, and `fs_list`;
+- Codex **Planner** (`profiles/planner.md`) with `fs_read` and `fs_list` only,
+  and no `mcpServers`;
+- both use named Codex layers (`profiles/codex/*.config.toml`) with
+  `sandbox_mode = "read-only"` and `approval_policy = "never"`;
+- CAO's home is pinned to `~/.local/state/orches-agents/cao` (ext4, `0700`).
+
+Do not create Worker or Reviewer profiles, orchestration workflows, or gate
+scripts without an explicit new task. Do not launch an agent session. The next
+task is **TASK 04 — Configure OpenCode Workers**, to be started only when
+requested.
 
 Operational boundaries for the installed runtime:
 
 - Do not run `cao update`. The version is pinned; upgrades require an explicit,
   reviewed task.
+- Route every CAO command through `scripts/cao-env.sh` (for example
+  `scripts/cao-env.sh cao profile list`) so it resolves the pinned
+  `CAO_HOME_DIR`. Do not let two CAO homes be in use at once.
 - Start `cao-server` with `--host 127.0.0.1 --port 9889`. Never bind it to
   `0.0.0.0` or expose it through a tunnel without authentication.
 - Stop only the server process started for the current task; never kill
   unrelated `cao-server` or tmux processes.
-- Do not launch provider agents, create sessions, or authenticate providers
-  without explicit operator authorization.
+- Do not launch provider agents, create sessions, authenticate providers, or
+  make paid model requests without explicit operator authorization.
+- Do not modify `~/.codex/config.toml` or `~/.aws`. The project's Codex settings
+  live in separate `~/.codex/<name>.config.toml` layers, installed by
+  `bash scripts/cao-env.sh codex-install`.
+- Do not change which model an agent uses as part of another task. Model
+  selection is routing configuration, recorded in
+  `docs/model-routing.md`, not a code fix.
 
 ## Working conventions
 
@@ -86,20 +106,33 @@ Operational boundaries for the installed runtime:
 ## CAO-specific guidance
 
 - Agent profiles are Markdown with YAML frontmatter. `name` and `description`
-  are required. Set `provider`, `role`, and an explicit `allowedTools` list
-  deliberately.
-- `role: supervisor` is for orchestration; `role: reviewer` is read-only;
-  worker profiles must not exceed the supervisor's delegation ceiling.
+  are required. Set `provider`, `role`, `allowedTools`, `codexProfile`, and
+  `codexConfig` deliberately. CAO 2.5.3 rejects an unknown key such as
+  `delegateTools`; express the delegation ceiling with `allowedTools` and the
+  set of installed profiles.
+- `role: supervisor` is for orchestration. Built-in roles are `developer`,
+  `reviewer`, `supervisor`, and `workflow_scout`. A custom role such as
+  `planner` must be defined in `settings.json`; the project maps it to
+  `["fs_read", "fs_list"]`. Do not reuse `role: reviewer` for the Planner: its
+  default grant includes `@cao-mcp-server`.
+- Worker profiles must not exceed the supervisor's delegation ceiling.
 - The OpenCode provider is experimental in CAO. Verify the installed CAO
   version and OpenCode CLI generation before relying on it.
-- Codex tool restrictions are prompt-based. For a read-only Reviewer, use a
-  named `codexProfile` with a read-only sandbox and non-interactive approval
-  policy; do not rely on prompt text alone.
+- Codex tool allowlists are prompt-based. The real control is a named
+  `codexProfile` pointing at `$CODEX_HOME/<name>.config.toml` with
+  `sandbox_mode = "read-only"` and `approval_policy = "never"`. Never place
+  `"*"` in `allowedTools`: CAO then launches `codex --yolo` and discards the
+  profile, logging only a warning.
+- Do not use the legacy `[profiles.<name>]` table form in
+  `~/.codex/config.toml`; Codex 0.167.0 rejects `--profile` when it is present.
 - CAO's HTTP API is local and, by default, unauthenticated. Never expose it to
   a network interface.
-- CAO's default home is `~/.aws/cli-agent-orchestrator`. On this workstation
-  `~/.aws` is a symlink to the Windows 9p filesystem, so observed permissions
-  are `0777`; do not put secrets there.
+- CAO's home is `~/.local/state/orches-agents/cao`, pinned by
+  `CAO_HOME_DIR` in `scripts/cao-env.sh` (ext4, mode `0700`). CAO's default
+  home `~/.aws/cli-agent-orchestrator` resolves through the `~/.aws` symlink to
+  the Windows 9p filesystem, where the mode is `0777`. Do not store secrets in
+  either CAO home, and note that `~/.aws/opencode` does not follow
+  `CAO_HOME_DIR`.
 - Worktree isolation bounds accidental conflicts, not malicious behavior. A
   worker shell can still access the host and network.
 - Workers must commit their work before their terminal is torn down: CAO's

@@ -196,9 +196,9 @@ section "AI provider CLIs"
 # ---------------------------------------------------------------------------
 if have claude; then
   CLAUDE_VERSION="$(first_version claude --version)"
-  pass "claude" "${CLAUDE_VERSION:-installed} (Planner provider)"
+  pass "claude" "${CLAUDE_VERSION:-installed} (optional; not in the active architecture)"
 else
-  warn "claude" "not found on PATH (Planner provider; auth not checked)"
+  warn "claude" "not found on PATH (optional future provider; auth not checked)"
 fi
 
 if have opencode; then
@@ -210,9 +210,9 @@ fi
 
 if have codex; then
   CODEX_VERSION="$(first_version codex --version)"
-  pass "codex" "${CODEX_VERSION:-installed} (Reviewer provider)"
+  pass "codex" "${CODEX_VERSION:-installed} (Supervisor and Planner provider)"
 else
-  warn "codex" "not found on PATH (Reviewer provider; auth not checked)"
+  warn "codex" "not found on PATH (Supervisor and Planner provider; auth not checked)"
 fi
 
 PROVIDER_COUNT=0
@@ -221,9 +221,16 @@ have opencode && PROVIDER_COUNT=$((PROVIDER_COUNT + 1))
 have codex && PROVIDER_COUNT=$((PROVIDER_COUNT + 1))
 
 if [ "$PROVIDER_COUNT" -gt 0 ]; then
-  pass "provider availability" "$PROVIDER_COUNT of 3 target CLIs found; at least one is required by CAO"
+  pass "provider availability" "$PROVIDER_COUNT of 3 known provider CLIs found; CAO needs at least one"
 else
   fail "provider availability" "no supported provider CLI found; CAO needs at least one"
+fi
+
+# The active Supervisor and Planner both use Codex. A missing codex binary is
+# reported as a WARN above; make the consequence explicit without failing a
+# repository that is being set up from scratch.
+if ! have codex; then
+  warn "active provider" "codex is required by the installed Supervisor and Planner profiles"
 fi
 
 # ---------------------------------------------------------------------------
@@ -261,6 +268,146 @@ if have cao-server; then
   pass "cao-server" "$(command -v cao-server)"
 else
   fail "cao-server" "not found on PATH; reinstall the CAO uv tool"
+fi
+
+# ---------------------------------------------------------------------------
+section "CAO runtime directory"
+# ---------------------------------------------------------------------------
+# The pinned ext4 home. CAO's default (~/.aws/cli-agent-orchestrator) resolves to
+# the Windows 9p filesystem on this host, where CAO's requested 0700 is observed
+# as 0777. `scripts/cao-env.sh` exports this value; the doctor reports the
+# difference rather than silently accepting either.
+EXPECTED_CAO_HOME="$HOME/.local/state/orches-agents/cao"
+ACTIVE_CAO_HOME="${CAO_HOME_DIR:-$EXPECTED_CAO_HOME}"
+
+info "CAO_HOME_DIR" "$ACTIVE_CAO_HOME"
+
+if [ "$ACTIVE_CAO_HOME" = "$EXPECTED_CAO_HOME" ]; then
+  pass "cao home pin" "matches the project pin"
+else
+  warn "cao home pin" "CAO_HOME_DIR is not the pinned directory ($EXPECTED_CAO_HOME)"
+fi
+
+if [ -d "$ACTIVE_CAO_HOME" ]; then
+  CAO_HOME_MODE="$(stat -c '%a' "$ACTIVE_CAO_HOME" 2>/dev/null)"
+  CAO_HOME_OWNER="$(stat -c '%U' "$ACTIVE_CAO_HOME" 2>/dev/null)"
+  CAO_HOME_FS="$(df -T -- "$ACTIVE_CAO_HOME" 2>/dev/null | awk 'NR==2 {print $2}')"
+
+  if [ "$CAO_HOME_OWNER" = "$(id -un)" ]; then
+    pass "cao home owner" "$CAO_HOME_OWNER"
+  else
+    fail "cao home owner" "${CAO_HOME_OWNER:-unknown} is not the current user"
+  fi
+
+  if [ "$CAO_HOME_MODE" = "700" ]; then
+    pass "cao home mode" "0700 (owner-only)"
+  else
+    fail "cao home mode" "${CAO_HOME_MODE:-unknown}; expected 700"
+  fi
+
+  case "$CAO_HOME_FS" in
+    ext4 | xfs | btrfs | zfs)
+      pass "cao home filesystem" "$CAO_HOME_FS (POSIX permissions enforced)"
+      ;;
+    9p | drvfs | cifs | ntfs | vfat | "")
+      fail "cao home filesystem" "${CAO_HOME_FS:-unknown}; CAO state must not live on a Windows mount"
+      ;;
+    *)
+      warn "cao home filesystem" "$CAO_HOME_FS (unexpected; verify permissions are enforced)"
+      ;;
+  esac
+else
+  fail "cao home" "$ACTIVE_CAO_HOME does not exist; run 'bash scripts/cao-env.sh home'"
+fi
+
+# ---------------------------------------------------------------------------
+section "Agent profiles"
+# ---------------------------------------------------------------------------
+# Validation is read-only: it parses frontmatter against CAO's schema and never
+# starts a provider. It runs against the repository copies so an uninstalled or
+# stale store copy is visible.
+if have cao; then
+  for profile in supervisor planner; do
+    PROFILE_FILE="$PROJECT_ROOT/profiles/$profile.md"
+    if [ ! -f "$PROFILE_FILE" ]; then
+      fail "profile $profile" "profiles/$profile.md is missing"
+      continue
+    fi
+
+    PROFILE_OUTPUT="$(CAO_HOME_DIR="$ACTIVE_CAO_HOME" cao profile validate "$PROFILE_FILE" 2>&1)"
+    PROFILE_STATUS=$?
+    # The Planner uses a project-defined custom role, which CAO reports as an
+    # advisory warning. Treat it as resolved only when settings.json actually
+    # defines it; a role name with no definition is a real misconfiguration and
+    # would fail at launch, so it is reported as a FAIL rather than a WARN.
+    PROFILE_WARNINGS="$(printf '%s' "$PROFILE_OUTPUT" | grep '\[warn\]' || true)"
+    UNRESOLVED_WARNINGS="$PROFILE_WARNINGS"
+    UNDEFINED_ROLE=0
+    if printf '%s' "$PROFILE_WARNINGS" | grep -q "not a built-in CAO role"; then
+      ROLE_NAME="$(awk -F': *' '/^role:/{print $2; exit}' "$PROFILE_FILE")"
+      if CAO_HOME_DIR="$ACTIVE_CAO_HOME" cao config get agents.roles 2>/dev/null | grep -q "\"$ROLE_NAME\""; then
+        UNRESOLVED_WARNINGS="$(printf '%s' "$PROFILE_WARNINGS" | grep -v 'not a built-in CAO role' || true)"
+      else
+        UNDEFINED_ROLE=1
+        fail "role $profile" "custom role '${ROLE_NAME:-unknown}' is not defined in settings.json"
+      fi
+    fi
+
+    if [ "$PROFILE_STATUS" -ne 0 ] || printf '%s' "$PROFILE_OUTPUT" | grep -q '\[error\]'; then
+      fail "profile $profile" "failed CAO schema validation"
+    elif [ "$UNDEFINED_ROLE" -eq 1 ]; then
+      : # already reported as a FAIL above
+    elif [ -n "$UNRESOLVED_WARNINGS" ]; then
+      warn "profile $profile" "valid with unresolved warnings (see 'cao profile validate')"
+    else
+      pass "profile $profile" "valid"
+    fi
+
+    if [ -f "$ACTIVE_CAO_HOME/agent-store/$profile.md" ]; then
+      pass "installed $profile" "$ACTIVE_CAO_HOME/agent-store/$profile.md"
+    else
+      warn "installed $profile" "not installed; run 'bash scripts/cao-env.sh cao install ./profiles/$profile.md'"
+    fi
+  done
+
+  # The security floors are enforced by Codex, not by prompt text. Check the
+  # installed layers directly so a hand-edited file is caught here.
+  CODEX_PROFILE_DIR="${CODEX_HOME:-$HOME/.codex}"
+  for profile in orches_supervisor orches_planner; do
+    SEC_FILE="$CODEX_PROFILE_DIR/$profile.config.toml"
+    if [ ! -f "$SEC_FILE" ]; then
+      fail "codex $profile" "missing $SEC_FILE (run 'bash scripts/cao-env.sh codex-install')"
+      continue
+    fi
+
+    SEC_MODE="$(stat -c '%a' "$SEC_FILE" 2>/dev/null)"
+    if grep -qE '^[[:space:]]*sandbox_mode[[:space:]]*=[[:space:]]*"read-only"' "$SEC_FILE" &&
+      grep -qE '^[[:space:]]*approval_policy[[:space:]]*=[[:space:]]*"never"' "$SEC_FILE"; then
+      if [ "$SEC_MODE" = "600" ]; then
+        pass "codex $profile" "read-only sandbox, never-ask approval, mode 0600"
+      else
+        warn "codex $profile" "security settings present but mode is ${SEC_MODE:-unknown} (expected 600)"
+      fi
+    else
+      fail "codex $profile" "does not enforce sandbox_mode=read-only with approval_policy=never"
+    fi
+  done
+
+  # A "*" allowlist makes CAO ignore codexProfile and launch with --yolo.
+  # Match only a list entry that is exactly '*', optionally quoted, so a
+  # comment containing an asterisk does not trip the check.
+  for profile in supervisor planner; do
+    PROFILE_FILE="$PROJECT_ROOT/profiles/$profile.md"
+    [ -f "$PROFILE_FILE" ] || continue
+    if awk '/^allowedTools:/{f=1;next} /^[A-Za-z]/{f=0} f' "$PROFILE_FILE" |
+      grep -qE '^[[:space:]]*-[[:space:]]*["'\'']?\*["'\'']?[[:space:]]*$'; then
+      fail "tool ceiling $profile" "allowedTools contains '*' (forces Codex --yolo)"
+    else
+      pass "tool ceiling $profile" "no wildcard allowlist"
+    fi
+  done
+else
+  warn "agent profiles" "skipped; cao is not installed"
 fi
 
 # ---------------------------------------------------------------------------

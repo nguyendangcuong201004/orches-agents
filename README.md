@@ -4,10 +4,11 @@ Local-first, multi-agent coding orchestration for this workstation and its Git
 repositories, built on [AWS Labs CLI Agent Orchestrator
 (CAO)](https://github.com/awslabs/cli-agent-orchestrator).
 
-**Status: Phase 02 — CAO installed and validated.** The repository,
-documentation, environment doctor, and a pinned local CAO installation exist.
-No Planner, Worker, Reviewer, agent profile, or orchestration workflow has been
-implemented yet.
+**Status: Phase 03 in progress — Supervisor and Planner configured.** The
+repository, documentation, environment doctor, a pinned local CAO installation,
+a secure ext4 CAO home, and two least-privilege Codex agent profiles exist.
+Worker and Reviewer profiles and any orchestration workflow do not exist yet,
+and no agent has run a live task.
 
 ## Purpose
 
@@ -34,6 +35,15 @@ TASK 02 was completed on **2026-11-14** with these user-local components:
 | CAO executables | 2.5.3 | `~/.local/bin/{cao,cao-server,cao-mcp-server,cao-ops-mcp-server}` |
 | CAO Python runtime | 3.13.0 | Isolated uv tool interpreter; system `python3` remains 3.10.12 |
 | Ubuntu tmux | 3.2a | `/usr/bin/tmux`, preserved and shadowed by the user-local build |
+| CAO home | — | `~/.local/state/orches-agents/cao` (ext4, `0700`), pinned by `CAO_HOME_DIR` |
+
+TASK 03 was completed on **2026-11-14** and added:
+
+| Component | Location |
+| --- | --- |
+| Supervisor profile | `profiles/supervisor.md` (Codex, installed into the CAO agent store) |
+| Planner profile | `profiles/planner.md` (Codex, installed into the CAO agent store) |
+| Codex security layers | `profiles/codex/orches_{supervisor,planner}.config.toml`, installed to `~/.codex/` |
 
 The full installation record, rollback procedure, and limitations are in
 [docs/setup.md](docs/setup.md).
@@ -42,13 +52,18 @@ The full installation record, rollback procedure, and limitations are in
 
 | Role | Intended implementation | Responsibility |
 | --- | --- | --- |
-| Supervisor | CAO `code_supervisor` profile + local `cao-server` | Manage the session, delegate work, track execution status, enforce task ordering, and collect results. |
-| Planner | Claude Code via CAO's `claude_code` provider | Analyze requirements, produce an implementation plan, and decompose work into bounded tasks. Read-only where possible. |
-| Workers | OpenCode via CAO's `opencode_cli` provider, initially using DeepSeek models where available | Implement scoped tasks in isolated Git worktrees, run tests, and commit work on dedicated branches. |
-| Reviewer | Codex CLI via CAO's `codex` provider | Independently inspect diffs, tests, regressions, and security concerns using a read-only Codex sandbox. |
+| Supervisor | **Codex CLI** via CAO's `codex` provider, `profiles/supervisor.md` | Manage the session, delegate work, track execution status, enforce task ordering, and collect results. |
+| Planner | **Codex CLI** via CAO's `codex` provider, `profiles/planner.md` | Analyze requirements, produce an implementation plan, and decompose work into bounded tasks. Read-only. |
+| Workers | OpenCode via CAO's `opencode_cli` provider, initially using a free DeepSeek model | Implement scoped tasks in isolated Git worktrees, run tests, and commit work on dedicated branches. **Not yet configured.** |
+| Reviewer | Codex CLI via CAO's `codex` provider | Independently inspect diffs, tests, regressions, and security concerns using a read-only Codex sandbox. **Not yet configured.** |
 | Git integration | Git + CAO worktree support + project scripts | Isolate parallel work, control commits, prepare pull requests. No automatic merges. |
 | Quality gates | Project scripts | Tests, lint, type checking, bounded retry loops, and explicit human approval. |
 | Observability | CAO logs/status + project run records | Session output, task state, failure reports, and later usage/cost visibility. |
+
+Both active profiles are Codex-based. The provider and model identifiers, what
+was verified about them, and what remains untested are recorded in
+[docs/model-routing.md](docs/model-routing.md). Claude Code is not part of the
+active architecture; it remains a documented future option.
 
 These are target-state components. See [docs/architecture.md](docs/architecture.md)
 for boundaries and [docs/roadmap.md](docs/roadmap.md) for the phased plan.
@@ -63,7 +78,8 @@ The design was checked against the official CAO documentation and the installed
   `handoff` (blocking), and `send_message` (inbox delivery).
 - Agent profiles are Markdown files with YAML frontmatter. Required fields are
   `name` and `description`; common optional fields include `provider`, `role`,
-  `allowedTools`, `mcpServers`, and `model`.
+  `allowedTools`, `mcpServers`, `model`, `codexProfile`, and `codexConfig`.
+  `delegateTools` is not accepted by CAO 2.5.3's validator.
 - Multiple providers can participate in one session, and a worker profile can
   override its parent's provider.
 - Agents start in the supervisor's current working directory by default.
@@ -75,10 +91,12 @@ The design was checked against the official CAO documentation and the installed
   automation in CAO.
 - CAO's HTTP API defaults to `http://localhost:9889`. A default local install
   has authentication disabled, so API access is effectively operator access.
-- Terminal snapshots and logs live under
-  `~/.aws/cli-agent-orchestrator/` with a 14-day retention default. CAO requests
-  owner-only permissions, but on this host `~/.aws` is a symlink to the Windows
-  9p filesystem and the observed mode is `0777` (see
+- Terminal snapshots and logs live under CAO's home directory with a 14-day
+  retention default. Since TASK 03 the home is
+  `~/.local/state/orches-agents/cao` (ext4, `0700`, owner-only), pinned through
+  `CAO_HOME_DIR` by `scripts/cao-env.sh`. CAO's default home,
+  `~/.aws/cli-agent-orchestrator`, resolves through the `~/.aws` symlink to the
+  Windows 9p filesystem, where the requested `0700` is observed as `0777` (see
   [docs/setup.md](docs/setup.md)).
 
 Version notes:
@@ -90,13 +108,15 @@ Version notes:
   **Python 3.11+** and **tmux 3.3+**. This project follows the stricter
   documented requirement (Python 3.11+) and installs CAO on Python 3.13.
 - Provider support and behavior differ. OpenCode support is marked
-  **experimental** by CAO. Codex tool restrictions are prompt-based, not hard
-  sandbox enforcement; a named `codexProfile` with a read-only sandbox is
-  required for a trustworthy Reviewer.
+  **experimental** by CAO. Codex tool allowlists are prompt-based, so the only
+  hard control is a named `codexProfile` with a read-only sandbox; CAO launches
+  Codex with `--yolo` unless that profile is set and `allowedTools` contains no
+  `"*"`.
 
 The installed CLI's `--help` output and package source were used to verify the
-server flags and health endpoint. Details that depend on provider versions must
-still be re-checked when profiles are created in TASK 03.
+server flags and health endpoint. Provider behavior was re-verified against the
+installed Codex CLI 0.167.0 while creating the TASK 03 profiles; see
+[docs/model-routing.md](docs/model-routing.md).
 
 ## Prerequisites
 
@@ -107,9 +127,9 @@ still be re-checked when profiles are created in TASK 03.
 - **tmux 3.3+**
 - Node.js 18+ and npm for Node-based provider CLIs
 - At least one authenticated provider CLI:
-  - Claude Code (`claude`)
-  - OpenCode (`opencode`)
-  - Codex CLI (`codex`)
+  - Codex CLI (`codex`) — required by the active Supervisor and Planner
+  - OpenCode (`opencode`) — planned for Workers
+  - Claude Code (`claude`) — optional, not part of the active architecture
 - Optional: GitHub CLI (`gh`) for the later pull-request workflow
 
 All required components are already installed locally; see
@@ -119,17 +139,28 @@ or `.env` files.
 
 ## Quick start
 
-Check the environment, start the local server, and verify it:
+Check the environment, install the profiles, start the local server, and verify
+it:
 
 ```bash
 bash scripts/doctor.sh
 
+# One-time: install the Codex layers and agent profiles.
+bash scripts/cao-env.sh codex-install
+bash scripts/cao-env.sh cao install ./profiles/supervisor.md
+bash scripts/cao-env.sh cao install ./profiles/planner.md
+
 # Localhost only. Leave this running in a dedicated terminal.
-cao-server --host 127.0.0.1 --port 9889
+scripts/cao-env.sh cao-server --host 127.0.0.1 --port 9889
 
 # In another terminal:
 curl -fsS http://127.0.0.1:9889/health
 ```
+
+`scripts/cao-env.sh` pins `CAO_HOME_DIR` to the secure ext4 runtime directory.
+Use it as a wrapper (as above) so `cao`, `cao-server`, and their MCP
+subprocesses all resolve the same home. It can also be sourced from Bash or
+zsh to export the variable into the current shell.
 
 Open the Web UI at <http://localhost:9889>. Stop the server with `Ctrl-C` in its
 terminal. The status response identifies the tmux backend and reports whether
@@ -138,6 +169,9 @@ the `claude` CLI is available; it does not authenticate providers.
 The doctor is read-only. It prints PASS/WARN/FAIL results and exits non-zero
 while any FAIL remains. The expected remaining WARN is the untouched system
 Python 3.10.12; CAO runs in its isolated Python 3.13 tool environment.
+
+No agent is launched by any of these commands. Launching a Supervisor session
+requires explicit operator authorization and is a later phase.
 
 See [docs/setup.md](docs/setup.md) for the installation record, rollback steps,
 and troubleshooting.
@@ -150,15 +184,23 @@ orches-agents/
 ├── AGENTS.md                 # instructions for AI coding agents
 ├── docs/
 │   ├── architecture.md       # components, trust boundaries, data flow
+│   ├── model-routing.md      # model identifiers and verification status
 │   ├── roadmap.md            # phased plan with acceptance criteria
 │   └── setup.md              # installation record, operations, rollback
+├── profiles/
+│   ├── supervisor.md         # Codex Supervisor (orchestration only)
+│   ├── planner.md            # Codex Planner (read-only)
+│   └── codex/
+│       ├── orches_supervisor.config.toml   # Codex security layer
+│       └── orches_planner.config.toml      # Codex security layer
 ├── scripts/
+│   ├── cao-env.sh            # pin CAO_HOME_DIR; install Codex layers
 │   └── doctor.sh             # read-only environment diagnostics
 └── .gitignore
 ```
 
-Agent profiles, workflows, and gate scripts will be added only in their
-respective phases.
+Worker and Reviewer profiles, workflows, and gate scripts will be added only in
+their respective phases.
 
 ## Engineering principles
 
@@ -183,6 +225,7 @@ respective phases.
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Model routing and verification](docs/model-routing.md)
 - [Roadmap](docs/roadmap.md)
 - [Setup and environment audit](docs/setup.md)
 - [Agent instructions](AGENTS.md)
@@ -195,12 +238,16 @@ respective phases.
   the network unless the provider or OS enforces otherwise.
 - Do not expose `cao-server` beyond localhost.
 - Do not give agents production credentials.
-- CAO's data directory currently has broad permissions because it resolves to
-  the Windows filesystem; do not store secrets there.
+- The active Codex profiles enforce a read-only sandbox. That control lives in
+  `~/.codex/<name>.config.toml`, not in prompt text, and a `"*"` entry in
+  `allowedTools` silently disables it.
+- `~/.aws/opencode` still resolves to the Windows filesystem and is not
+  owner-only. Do not store secrets there.
 - Report suspected secret exposure immediately; rotate the credential first.
 
 ## Roadmap
 
-Phase 02 is complete. The next task is **TASK 03 — Configure Supervisor and
-Planner**, which covers the first least-privilege agent profiles. It has not
-been started. See [docs/roadmap.md](docs/roadmap.md).
+Phase 02 is complete, and Phase 03 is in progress: the Supervisor and Planner
+profiles exist and are validated. Worker and Reviewer profiles are the remaining
+Phase 03 work, followed by a first authorized orchestration run in Phase 04. No
+agent has been launched yet. See [docs/roadmap.md](docs/roadmap.md).

@@ -1,0 +1,28 @@
+# Codex configuration layer for the orches-agents Planner.
+#
+# profiles/planner.md selects this layer with codexProfile = "orches_planner".
+# Codex 0.167.0 resolves `codex --profile orches_planner` as
+# $CODEX_HOME/orches_planner.config.toml (default: ~/.codex/).
+#
+# This file is the repository copy. The active copy lives in the Codex home and
+# is installed by `bash scripts/cao-env.sh codex-install`. It contains no
+# credentials.
+#
+# Enforcement notes (verified against Codex CLI 0.167.0 on 2026-11-14):
+#   * sandbox_mode and approval_policy are enforced by Codex itself, not by the
+#     agent prompt. A profile is the only way to keep them in effect under CAO,
+#     which otherwise launches Codex with --yolo.
+#   * `web_search = "disabled"` is accepted by Codex (invalid values are
+#     rejected with "unknown variant"), so the setting is valid. Its effect on
+#     server-side tools is NOT observable in `debug prompt-input`, which lists
+#     only harness tools. Do not treat it as a verified control; the read-only
+#     sandbox's network block is the verified one.
+#   * The Planner declares no mcpServers, so it receives no CAO orchestration
+#     tools. It cannot delegate, create terminals, or send messages.
+#
+# Do not add allowed_tools containing "*" to the agent profile: CAO treats that
+# as yolo mode and discards this file.
+
+sandbox_mode = "read-only"
+approval_policy = "never"
+web_search = "disabled"

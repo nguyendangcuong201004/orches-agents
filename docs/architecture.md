@@ -14,8 +14,10 @@ CAO is an external dependency. This repository consumes its documented
 interfaces; it does not modify or reimplement its engine.
 
 The components below are the target design. Phase 02 installed the local CAO
-runtime (2.5.3) and a compatible tmux; agent profiles and workflows are still
-future work.
+runtime (2.5.3) and a compatible tmux. TASK 03 added the first two agent
+profiles — Codex-based Supervisor and Planner — and moved CAO's data directory
+to an owner-only ext4 path. Worker, Reviewer, and workflow phases remain future
+work.
 
 ## 2. Verified CAO baseline
 
@@ -28,7 +30,15 @@ against the installed CAO **2.5.3** release, on 2026-11-14:
   (blocking), and `send_message` (inbox delivery). Workers can report back
   through the CAO callback protocol.
 - Agent profiles are Markdown with YAML frontmatter. `provider`, `role`,
-  `allowedTools`, `delegateTools`, `model`, and `mcpServers` are supported.
+  `allowedTools`, `model`, `codexProfile`, `codexConfig`, and `mcpServers` are
+  supported. `delegateTools` is **not** a valid field in CAO 2.5.3: the
+  validator rejects it as an unexpected property. A delegation ceiling is
+  therefore expressed with `allowedTools` plus which profiles are installed.
+- A profile's `codexProfile` names a Codex configuration layer at
+  `$CODEX_HOME/<name>.config.toml`. CAO launches `codex --profile <name>` when
+  this is set, which is the only way to keep Codex's sandbox and approval policy
+  in effect. If `allowedTools` contains `"*"`, CAO launches `codex --yolo`
+  instead and discards the named profile.
 - A worker profile may select a different provider from its supervisor, so
   mixed-provider sessions are supported.
 - By default agents start in the supervisor's current working directory.
@@ -42,10 +52,12 @@ against the installed CAO **2.5.3** release, on 2026-11-14:
   and readiness markers depend on the provider CLI version.
 - CAO's HTTP API defaults to `localhost:9889`. A default installation has
   authentication disabled; the API must be treated as operator-equivalent.
-- Terminal snapshots and logs are stored under
-  `~/.aws/cli-agent-orchestrator/logs/terminal/` with a 14-day retention
-  default. CAO requests owner-only permissions, but on this host `~/.aws`
-  resolves to the Windows 9p filesystem and the observed mode is `0777`.
+- Terminal snapshots and logs are stored under CAO's home directory with a
+  14-day retention default. Since TASK 03 the home is
+  `~/.local/state/orches-agents/cao` (ext4, mode `0700`, owner-only), set through
+  `CAO_HOME_DIR` by `scripts/cao-env.sh`. CAO's default home
+  `~/.aws/cli-agent-orchestrator` is on the Windows 9p filesystem, where the
+  requested `0700` is observed as `0777`.
 
 Version notes: the installed and pinned release is **2.5.3**. PyPI also
 published 2.5.4 on the installation date, but it was not adopted. CAO metadata
@@ -69,15 +81,15 @@ command must not be used while the pin is in effect.
 |                                                                       |
 |  +---------------------------+        +----------------------------+  |
 |  | CAO supervisor            |        | cao-server                 |  |
-|  | code_supervisor profile   |<------>| sessions, tmux, status,    |  |
+|  | supervisor.md (Codex)     |<------>| sessions, tmux, status,    |  |
 |  | orchestration policy      |  MCP   | profiles, worktrees        |  |
 |  +------+------+------+------+        +----------------------------+  |
 |         |      |      |                                                |
-|  assign |      |      | handoff / send_message                          |
+| handoff |      |      | assign / send_message                          |
 |         v      v      v                                                |
 |  +-----------+ +-----------+ +-----------+                            |
 |  | Planner   | | Worker A  | | Worker B  |                            |
-|  | Claude    | | OpenCode  | | OpenCode  |                            |
+|  | Codex     | | OpenCode  | | OpenCode  |                            |
 |  | read-only | | worktree  | | worktree  |                            |
 |  +-----+-----+ +-----+-----+ +-----+-----+                            |
 |        |             |             |                                  |
@@ -124,9 +136,26 @@ Phase 1 worktree provisioning.
 - Enforce the retry bound and escalate on exhaustion.
 - Request human approval before any merge.
 
-The supervisor is not a general-purpose coding agent. Its profile should use
+The supervisor is not a general-purpose coding agent. Its profile uses
 `role: supervisor` and only the tools needed for orchestration and reading
 context.
+
+**Implemented in TASK 03:** `profiles/supervisor.md`, provider Codex CLI, with
+`allowedTools: ["@cao-mcp-server", "fs_read", "fs_list"]` and a named
+`codexProfile` (`orches_supervisor`). The profile layer sets
+`sandbox_mode = "read-only"`, `approval_policy = "never"`, and
+`web_search = "disabled"`. The read-only sandbox is the verified control; the
+other two are configured but not behaviorally observed. See
+[model-routing.md](model-routing.md).
+
+The Supervisor's agent shell cannot write. Its orchestration MCP server is
+launched by Codex **outside** the sandbox, so `assign`, `handoff`, and
+`send_message` still work. That was verified with a probe wrapper: the MCP
+subprocess could write to `/tmp` and reach `127.0.0.1:9889` while the agent's own
+shell could not. Delegation therefore does not require weakening the sandbox.
+
+Delegation ceiling is expressed by `allowedTools` plus the set of installed
+profiles. CAO 2.5.3 has no `delegateTools` field.
 
 CAO provides scripted and YAML workflows, but its documentation does not
 describe a generic DAG scheduler for arbitrary task dependencies. The
@@ -135,7 +164,12 @@ Do not describe CAO as providing capabilities it does not document.
 
 ### 4.2 Planner
 
-**Provider:** Claude Code (`claude_code`), selected per profile.
+**Provider:** Codex CLI (`codex`), selected per profile.
+
+**Implemented in TASK 03:** `profiles/planner.md`. It declares `role: planner`, a
+project-defined role mapped in CAO settings to `["fs_read", "fs_list"]`. It
+declares no `mcpServers`, so it receives no CAO orchestration tools and cannot
+delegate, create terminals, or send messages.
 
 **Responsibilities:**
 
@@ -151,14 +185,31 @@ Do not describe CAO as providing capabilities it does not document.
 - The plan is an artifact, not an authorization to execute. The supervisor
   applies the project's task policy before launching workers.
 
-Claude Code has hard tool enforcement in CAO. Use a restricted profile and,
-where appropriate, Claude Code's `plan` permission mode rather than the default
-permission bypass.
+**Enforcement strength:** Codex tool allowlists are prompt-based, so the
+enforced control is the named `codexProfile` (`orches_planner`), which sets
+`sandbox_mode = "read-only"`. This was verified with
+`codex --profile orches_planner sandbox -- <cmd>`: writes inside it fail with
+`Read-only file system`, and the same command with
+`-c 'sandbox_mode="workspace-write"'` succeeds, which shows the layer is what
+enforces it. The absence of `mcpServers` is a profile-level guarantee, not a
+sandbox feature: adding one would grant that server's tools even with a read-only
+filesystem.
+
+The Planner runs with a higher reasoning effort than the Supervisor because
+planning is context-heavy and its decisions have more downstream cost. See
+[model-routing.md](model-routing.md).
+
+Claude Code remains a supported CAO provider and a documented future option, but
+it is **not** part of the active architecture.
 
 ### 4.3 Workers
 
 **Provider:** OpenCode (`opencode_cli`), initially with DeepSeek models where
 the local OpenCode configuration exposes them.
+
+**Status:** not implemented. Planned for TASK 04. The intended model identifier
+is recorded in [model-routing.md](model-routing.md); it is a plan, not a
+configured value.
 
 **Responsibilities:**
 
@@ -184,6 +235,8 @@ repository must not carry conflicting local OpenCode configuration.
 ### 4.4 Reviewer
 
 **Provider:** Codex CLI (`codex`).
+
+**Status:** not implemented. Planned for a later phase.
 
 **Responsibilities:**
 
@@ -377,16 +430,18 @@ credential-shaped strings before persisting logs.
 The design is provider-agnostic: orchestration logic refers to roles and
 capabilities, while provider details live in agent profiles and thin adapters.
 
-| Role | Initial provider | Enforcement notes |
+| Role | Provider (current or planned) | Enforcement notes |
 | --- | --- | --- |
-| Planner | Claude Code (`claude_code`) | Hard tool enforcement via CAO; use a restricted read-only profile and `permissionMode: plan` where appropriate. |
-| Worker | OpenCode (`opencode_cli`) | Experimental CAO provider; permissions are install-time; tool restrictions are hard for covered tools but MCP-level granularity is limited; no runtime `--yolo` widening. |
-| Reviewer | Codex (`codex`) | CAO defaults to `--yolo`; use a named `codexProfile` with a read-only sandbox. Tool allowlists are prompt-based, so the sandbox is the primary control. |
+| Supervisor | Codex (`codex`) — implemented | `codexProfile: orches_supervisor` keeps `sandbox_mode = "read-only"` and `approval_policy = "never"`. Delegation uses `@cao-mcp-server`, which Codex launches outside the sandbox. Any `"*"` in `allowedTools` forces `--yolo` and discards the profile. |
+| Planner | Codex (`codex`) — implemented | `codexProfile: orches_planner`, same sandbox floor, and **no** `mcpServers`, so the Planner has no delegation tools at all. |
+| Worker | OpenCode (`opencode_cli`) — planned | Experimental CAO provider; permissions are install-time; MCP-level allowlist granularity is limited; no runtime `--yolo` widening. |
+| Reviewer | Codex (`codex`) — planned | Needs its own named `codexProfile`; must not reuse the Supervisor's layer, which grants orchestration tools. |
+| Planner (alternative) | Claude Code (`claude_code`) — not active | CAO offers hard tool enforcement and a `plan` permission mode. Documented as a future option only; it is not part of the current configuration. |
 
 DeepSeek is an initial Worker model preference, not an architectural
-dependency. Exact provider/model identifiers must be verified against the
-installed OpenCode configuration in the profile phase; do not hardcode an
-unverified model string.
+dependency. The candidate identifier and its verification status are recorded in
+[model-routing.md](model-routing.md). Do not treat a catalog listing as proof
+that a model is usable.
 
 Provider-specific caveats that must remain visible:
 
@@ -394,11 +449,14 @@ Provider-specific caveats that must remain visible:
   plugin dependencies and take longer than later launches. A project-local
   `opencode.json` can override CAO's tool wiring. CAO's OpenCode delegation
   path is experimental.
-- **Codex:** `--yolo` makes sandbox configuration inert. Reviewer profiles must
-  opt out through `codexProfile`, and interactive approval modes are unsuitable
-  for unattended CAO terminals.
-- **Claude Code:** CAO defaults to bypassing permissions; a restricted
-  `permissionMode` or tool allowlist is required for read-only roles.
+- **Codex:** `--yolo` makes sandbox configuration inert. Supervisor and Planner
+  opt out through `codexProfile`; interactive approval modes are unsuitable for
+  unattended CAO terminals. A profile layer at
+  `$CODEX_HOME/<name>.config.toml` is required; the legacy
+  `[profiles.<name>]` table form in `config.toml` is rejected by Codex 0.167.0.
+- **Claude Code (not active):** CAO defaults to bypassing permissions; a
+  restricted `permissionMode` or tool allowlist would be required for a
+  read-only role. No Claude profile exists.
 - **tmux:** CAO requires tmux 3.3+. The active binary is tmux 3.7c at
   `~/.local/bin/tmux`; Ubuntu's 3.2a at `/usr/bin/tmux` is preserved and
   shadowed. Contexts with a restricted `PATH` can still select the old binary,
@@ -424,11 +482,18 @@ The following are non-negotiable:
 
 ## 13. Open decisions
 
-These remain intentionally unresolved after Phase 02:
+Resolved in TASK 03:
 
-- whether to migrate CAO's data directory off the Windows 9p filesystem to an
-  owner-only ext4 directory via `CAO_HOME_DIR`;
-- OpenCode model/provider configuration for DeepSeek;
+- ~~whether to migrate CAO's data directory off the Windows 9p filesystem~~ —
+  **resolved.** CAO's home is pinned to `~/.local/state/orches-agents/cao`
+  (ext4, `0700`, owner-owned) through `CAO_HOME_DIR` in `scripts/cao-env.sh`, and
+  the doctor enforces the pin.
+
+Still unresolved:
+
+- OpenCode model/provider configuration for DeepSeek, including how to fail
+  loudly when the free tier is rate-limited. `~/.aws/opencode` is CAO's
+  hardcoded config root and does not follow `CAO_HOME_DIR`.
 - whether the supervisor uses CAO workflows, MCP calls, or a thin project
   script for task sequencing;
 - run-manifest format and storage location;

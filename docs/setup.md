@@ -1,8 +1,8 @@
 # Setup and Environment Baseline
 
 This document records the environment audited in Phase 01, the components
-installed in TASK 02, and the procedure to reproduce, verify, and roll back
-that installation.
+installed in TASK 02, and the agent profiles configured in TASK 03. It also
+records the procedure to reproduce, verify, and roll back that setup.
 
 Installation date: **2026-11-14**
 
@@ -22,12 +22,13 @@ Host: **Ubuntu 22.04.4 LTS on WSL2**, kernel `5.15.167.4-microsoft-standard-WSL2
 | tmux (system) | 3.2a at `/usr/bin/tmux` | Preserved | Untouched and shadowed by `~/.local/bin`. |
 | Node.js | 22.23.4 | PASS | Meets OpenCode's Node 18+ requirement. |
 | npm | 10.9.9 | PASS | Available for Node-based CLI installation. |
-| OpenCode CLI | 2.3.0 | PASS | Worker provider. CAO marks OpenCode support experimental. |
-| Codex CLI | 0.167.0 | PASS | Reviewer provider. |
-| Claude Code CLI | 2.1.126 | PASS | Planner provider. |
+| OpenCode CLI | 2.3.0 | PASS | Worker provider (TASK 04). CAO marks OpenCode support experimental. |
+| Codex CLI | 0.167.0 | PASS | Supervisor and Planner provider. |
+| Claude Code CLI | 2.1.126 | Installed | Optional; not part of the active architecture. |
 | GitHub CLI | 2.104.0 | PASS | Optional; needed for later PR work. |
 | AWS CLI | 2.32.7 | PASS | Optional; CAO is local-first and does not require it. |
 | CAO | 2.5.3 | PASS | Pinned uv tool installation. |
+| CAO data directory | `~/.local/state/orches-agents/cao` | PASS | ext4, mode `0700`, owner-owned; pinned by `CAO_HOME_DIR`. |
 | Provider availability | 3 of 3 target CLIs | PASS | CAO requires at least one authenticated provider. Authentication was not checked. |
 
 Authentication was **not** inspected or changed. No credential files,
@@ -43,8 +44,13 @@ environment values, or account state were read.
 | Git | Any maintained version | Required for worktrees; no stricter CAO minimum verified. |
 | uv | Current release | CAO installation instructions. |
 | CAO | 2.5.3 exactly | Project pin for TASK 02. |
+| Codex CLI | Current installed release | `codexProfile` resolution differs between releases; re-verify after an upgrade. |
 
-## 2. TASK 02 installation record
+## 2. Installation record
+
+Sections 2.1–2.3 record the TASK 02 installation as it was run. Since TASK 03,
+CAO commands must be wrapped with `scripts/cao-env.sh` to resolve the relocated
+home (section 3). Section 2.4 records the TASK 03 configuration change.
 
 No system package was installed, no `sudo` command was used, and the system
 Python was not modified. All new components are user-scoped and reversible.
@@ -234,12 +240,87 @@ After validation, the server process was sent `SIGTERM`, shut down cleanly, and
 port 9889 was confirmed free. No provider agent was launched, no account was
 connected, and no paid AI request was made.
 
+### 2.4 TASK 03 runtime relocation and profiles
+
+TASK 03 made four changes outside the repository. No package was installed, no
+`sudo` was used, and no provider authentication was touched.
+
+**1. Secure CAO home.**
+
+```bash
+mkdir -p -m 700 "$HOME/.local/state/orches-agents/cao"
+. scripts/cao-env.sh      # exports CAO_HOME_DIR
+bash scripts/cao-env.sh home
+```
+
+Result: `CAO_HOME_DIR=/home/cuong/.local/state/orches-agents/cao`,
+`mode=700`, `fs=ext4` (`/dev/sdc`). The previous CAO home under `~/.aws` is
+untouched and unused by the pinned configuration.
+
+**2. Codex profile layers.**
+
+```bash
+bash scripts/cao-env.sh codex-install
+```
+
+Installs `profiles/codex/*.config.toml` into `~/.codex/` with mode `0600` via a
+temporary file and an atomic rename. Only the two project-owned files are
+written.
+
+**3. Agent profiles.**
+
+```bash
+bash scripts/cao-env.sh cao install ./profiles/supervisor.md
+bash scripts/cao-env.sh cao install ./profiles/planner.md
+bash scripts/cao-env.sh cao profile list
+```
+
+`cao profile list` reports both with `source local`. Installed copies live in
+`$CAO_HOME_DIR/agent-store/`. `cao install --help` still mentions
+`~/.aws/cli-agent-orchestrator/.env`; that text is cosmetic and does not reflect
+the relocated home. The effective path is `$CAO_HOME_DIR/.env`.
+
+**4. Custom Planner role.**
+
+```bash
+bash scripts/cao-env.sh cao config set agents.roles.planner '["fs_read","fs_list"]'
+```
+
+CAO's built-in roles do not include `planner`. A project-defined role avoids
+using `role: reviewer`, whose default grant includes `@cao-mcp-server`. That
+would hand the Planner orchestration tools if its explicit allowlist were ever
+dropped. CAO writes the custom role to both `agents.roles` and the legacy
+top-level `roles` key in `settings.json`; both contain the same list.
+
+**Validation.** `cao profile validate` exits 0 for both files. The Planner emits
+one advisory warning because `planner` is not a built-in role; the doctor
+resolves that warning against `cao config get agents.roles` and reports a PASS
+only when the role is actually defined.
+
+**Launch-command inspection.** The command CAO would send to tmux was inspected
+without starting a session, by calling the installed provider's command builder
+directly. Both profiles produce `codex --profile <name> --model gpt-6.1-terra`
+with the expected `model_reasoning_effort` and **no** `--yolo`. The Supervisor
+receives the four `cao-mcp-server` overrides; the Planner receives none.
+
+**No Codex model request was made.** All Codex checks used `debug models`,
+`debug prompt-input`, `mcp list`, and `sandbox`, none of which bill an inference
+request. One free-tier OpenCode probe was attempted separately to test the
+planned Worker model; it returned HTTP 429 and produced no output, so no model
+output was observed. See [model-routing.md](model-routing.md).
+
 ## 3. Start, stop, and access
+
+All CAO commands must resolve the pinned runtime directory. Wrap them:
+
+```bash
+scripts/cao-env.sh cao-server --host 127.0.0.1 --port 9889
+```
 
 ### Foreground
 
 ```bash
-cao-server --host 127.0.0.1 --port 9889
+scripts/cao-env.sh cao-server --host 127.0.0.1 --port 9889
 ```
 
 Stop with `Ctrl-C` in the same terminal. Do not kill unrelated processes.
@@ -247,7 +328,7 @@ Stop with `Ctrl-C` in the same terminal. Do not kill unrelated processes.
 ### Background
 
 ```bash
-nohup cao-server --host 127.0.0.1 --port 9889 \
+nohup scripts/cao-env.sh cao-server --host 127.0.0.1 --port 9889 \
   > "$HOME/.local/state/cao-server.log" 2>&1 &
 echo $! > "$HOME/.local/state/cao-server.pid"
 
@@ -255,8 +336,7 @@ echo $! > "$HOME/.local/state/cao-server.pid"
 kill -TERM "$(cat "$HOME/.local/state/cao-server.pid")"
 ```
 
-Create `~/.local/state` first if it does not exist. Keep server logs outside the
-repository.
+Keep server logs outside the repository.
 
 ### Health and dashboard
 
@@ -283,16 +363,34 @@ tunnel without adding authentication.
 4. Install CAO only with the pinned command in section 2.2.
 5. Verify `uv tool list`, `cao --version`, `cao --help`, and
    `cao-server --help`.
-6. Start the server with explicit localhost binding, check `/health`, and
-   confirm the dashboard assets load.
-7. Run `bash scripts/doctor.sh`; resolve any FAIL and explain every WARN.
+6. Create the secure CAO home and install the Codex layers and agent profiles:
+
+   ```bash
+   bash scripts/cao-env.sh home
+   bash scripts/cao-env.sh codex-install
+   bash scripts/cao-env.sh cao install ./profiles/supervisor.md
+   bash scripts/cao-env.sh cao install ./profiles/planner.md
+   bash scripts/cao-env.sh cao config set agents.roles.planner '["fs_read","fs_list"]'
+   ```
+
+7. Start the server with explicit localhost binding through
+   `scripts/cao-env.sh`, check `/health`, and confirm the dashboard assets load.
+8. Run `bash scripts/doctor.sh`; resolve any FAIL and explain every WARN.
 
 ## 5. Uninstall and rollback
 
-These steps remove only components installed in TASK 02. They do not touch
+These steps remove only components installed by this project. They do not touch
 provider CLIs, provider authentication, `/usr/bin/tmux`, or user tmux sessions.
 
 ```bash
+# Remove the two project-owned Codex layers.
+rm -f "$HOME/.codex/orches_supervisor.config.toml"
+rm -f "$HOME/.codex/orches_planner.config.toml"
+
+# Remove the installed CAO profiles (or use 'cao profile remove <name>').
+rm -f "$HOME/.local/state/orches-agents/cao/agent-store/supervisor.md"
+rm -f "$HOME/.local/state/orches-agents/cao/agent-store/planner.md"
+
 # Remove CAO and its isolated environment (also removes its four entry points).
 uv tool uninstall cli-agent-orchestrator
 
@@ -301,82 +399,181 @@ rm "$HOME/.local/bin/tmux"
 rm -rf "$HOME/.local/opt/tmux-3.7c"
 ```
 
-After removing the symlink, `tmux` resolves to the preserved Ubuntu 3.2a. CAO
-will then fail its tmux requirement, so remove CAO first or keep tmux until CAO
-is no longer needed.
+The CAO home is **not** removed by the uninstall. It contains local session
+state and logs; inspect it and obtain operator approval before deleting it:
 
-CAO's data directory (`~/.aws/cli-agent-orchestrator`) is not removed by the
-uninstall. It contains local state and logs. Inspect it and obtain operator
-approval before deleting it.
+```bash
+# Only after review, and only when no CAO process is running:
+rm -rf "$HOME/.local/state/orches-agents/cao"
+```
+
+Do not delete `~/.local/state/orches-agents/backups/` until the corresponding
+configuration changes have been accepted; the backup is the only record of the
+pre-change `~/.codex/config.toml`.
+
+After removing the tmux symlink, `tmux` resolves to the preserved Ubuntu 3.2a.
+CAO will then fail its tmux requirement, so remove CAO first or keep tmux until
+CAO is no longer needed.
 
 No `.zshrc` or other shell startup change was made, so there is no PATH change
 to revert.
 
 ## 6. CAO data and configuration locations
 
+CAO's data directory was relocated in TASK 03. The active home is:
+
 | Path | Purpose |
 | --- | --- |
-| `~/.aws/cli-agent-orchestrator/` | CAO home: database, FIFOs, logs, skills. |
-| `~/.aws/cli-agent-orchestrator/db/` | Local session/terminal state. |
-| `~/.aws/cli-agent-orchestrator/logs/` | Server logs and terminal snapshots. |
-| `~/.aws/cli-agent-orchestrator/logs/terminal/` | Terminal snapshots and scrollback on teardown. |
-| `~/.aws/cli-agent-orchestrator/skills/` | Installed skills. |
-| `~/.aws/opencode/` | CAO-managed OpenCode configuration, when OpenCode is used. |
+| `~/.local/state/orches-agents/cao/` | Active CAO home (ext4, mode `0700`, owner-owned). |
+| `~/.local/state/orches-agents/cao/db/` | Local session/terminal state. |
+| `~/.local/state/orches-agents/cao/logs/` | Server logs and terminal snapshots. |
+| `~/.local/state/orches-agents/cao/logs/terminal/` | Terminal snapshots and scrollback on teardown. |
+| `~/.local/state/orches-agents/cao/agent-store/` | Installed agent profiles (`supervisor.md`, `planner.md`). |
+| `~/.local/state/orches-agents/cao/settings.json` | CAO settings, including the custom `planner` role. |
+| `~/.local/state/orches-agents/backups/` | Timestamped backups taken before TASK 03 edits. |
+| `~/.codex/<name>.config.toml` | Named Codex profile layers (`orches_supervisor`, `orches_planner`), mode `0600`. |
+| `~/.aws/opencode/` | **Deferred exception.** CAO-managed OpenCode configuration, created when an OpenCode profile is installed. The path is hardcoded in CAO 2.5.3 (`constants.OPENCODE_CONFIG_DIR`) and does **not** follow `CAO_HOME_DIR`. |
 
-`CAO_HOME_DIR` can relocate CAO's data tree, but some provider directories such
-as `~/.aws/opencode` do not follow it. All CAO processes must resolve the same
-home.
+`CAO_HOME_DIR` relocates the CAO data tree. All CAO processes must resolve the
+same value, so the project pins it in one place:
 
-**Permission limitation on this host:** `~/.aws` is a symlink to
-`/mnt/c/Users/Admin/.aws`, so CAO's data lives on the Windows 9p filesystem.
-CAO requests `0700` for its home, but the observed mode is `0777` because of
-that filesystem. Treat the CAO home as readable by other local users and do not
-store secrets there. A future hardening step can set `CAO_HOME_DIR` to a
-directory on the Linux ext4 filesystem, verify `0700`, and update the provider
-configuration accordingly; that change was not made in TASK 02.
+```bash
+. scripts/cao-env.sh                    # export CAO_HOME_DIR into the shell
+scripts/cao-env.sh cao profile list     # or wrap a single command
+```
+
+Sourcing the file works in Bash and zsh. In zsh, `source scripts/cao-env.sh`
+exports `CAO_HOME_DIR` for that shell.
+
+**Why the move happened:** CAO's default home, `~/.aws/cli-agent-orchestrator`,
+resolves through the `~/.aws` symlink to `/mnt/c/Users/Admin/.aws`, which is the
+Windows 9p filesystem. CAO requests `0700` but the observed mode there is
+`0777`. The new home is on `/dev/sdc` (ext4) and reports `0700`.
+
+**Why `~/.aws` was not changed:** repointing or restructuring `~/.aws` would
+affect unrelated AWS tooling outside the project's scope. The exception is
+recorded rather than fixed. CAO 2.5.3 defines
+`OPENCODE_CONFIG_DIR = Path.home() / ".aws" / "opencode"` as a module constant,
+so an OpenCode profile will create it there regardless of `CAO_HOME_DIR`. Until
+that is resolved, do not store credentials in `~/.aws/opencode` and treat any
+CAO-managed OpenCode config there as world-readable (`~/.aws` is mode `0777` on
+this host).
+
+**TASK 03 changes were limited to:**
+
+- creating and populating `~/.local/state/orches-agents/cao`;
+- installing `profiles/{supervisor,planner}.md` into its `agent-store/`;
+- writing `agents.roles.planner` in its `settings.json`;
+- writing `~/.codex/orches_supervisor.config.toml` and
+  `~/.codex/orches_planner.config.toml`.
+
+`~/.codex/config.toml` was **not** modified. It is byte-identical to
+`~/.local/state/orches-agents/backups/codex-config.toml.20261114T041323Z`; this
+was verified with `cmp`.
 
 Terminal logs can contain sensitive repository output. Treat them as
 confidential and redact before sharing.
 
 ## 7. Provider-specific notes
 
-### Claude Code (Planner)
+### Codex (Supervisor and Planner — active)
 
-- CAO enforces allowed/denied tools with native Claude Code flags.
-- CAO's default launch bypasses permission prompts. A Planner profile should
-  use a restricted tool list and an appropriate `permissionMode` (for example,
-  `plan`) rather than the default bypass.
-- CAO removes Claude Code's own agent-messaging and worktree tools from
-  restricted profiles so orchestration stays inside CAO.
+The two active profiles use the Codex provider. Both rely on a **named Codex
+profile layer** for their security floor, because CAO otherwise launches Codex
+with `--yolo`, which disables Codex's own sandbox.
 
-### OpenCode (Workers)
+**How the layer works (Codex CLI 0.167.0):** `codex --profile <name>` resolves
+to `$CODEX_HOME/<name>.config.toml` (default `~/.codex/`). The project keeps the
+repository copies in `profiles/codex/` and installs them with:
+
+```bash
+bash scripts/cao-env.sh codex-install
+```
+
+Each layer contains no credentials and sets only:
+
+```toml
+sandbox_mode = "read-only"
+approval_policy = "never"
+web_search = "disabled"
+```
+
+`sandbox_mode` and `approval_policy` are the enforced controls. `web_search` is
+accepted by Codex (invalid values are rejected), but its effect could not be
+observed through `codex debug prompt-input`, which lists only harness tools; do
+not cite it as a verified control.
+
+**Do not use the legacy `[profiles.<name>]` table form** in
+`~/.codex/config.toml`. Codex 0.167.0 rejects it with:
+
+```text
+Error: --profile `p2` cannot be used while ... contains legacy `profile = "p2"` or `[profiles.p2]` config
+```
+
+That is why `~/.codex/config.toml` was left untouched and the layers live in
+separate files.
+
+**Agent-side references:**
+
+| Agent profile | Field | Layer file |
+| --- | --- | --- |
+| `profiles/supervisor.md` | `codexProfile: orches_supervisor` | `~/.codex/orches_supervisor.config.toml` |
+| `profiles/planner.md` | `codexProfile: orches_planner` | `~/.codex/orches_planner.config.toml` |
+
+Reasoning effort is set per agent in the profile's `codexConfig`
+(`model_reasoning_effort`), not in the shared layers, so the two agents can
+differ without duplicating the security floor.
+
+**Verified behavior (no model request):**
+
+- `codex --profile <name> sandbox -- <cmd>` runs a command under the profile's
+  sandbox. Writing to `/tmp` or to the repository fails with
+  `Read-only file system`; reading `README.md` succeeds; external curl calls
+  fail to resolve the host.
+- Re-running with `-c 'sandbox_mode="workspace-write"'` allows the write, which
+  confirms the read-only result comes from the layer rather than a global
+  default.
+- `codex --profile <name> sandbox` with no command panics (`No command
+  specified to execute`); always pass a command.
+- CAO's built launch command contains `--profile orches_supervisor` (or
+  `orches_planner`) and no `--yolo`.
+- The Supervisor receives four `mcp_servers.cao-mcp-server.*` overrides; the
+  Planner receives none.
+
+`web_search = "disabled"` is accepted by Codex, but its effect is not observable
+through `debug prompt-input`; it is not counted as a verified control.
+`approval_policy = "never"` is present and checked by the doctor, but no
+approval-triggering action was executed, so its runtime effect is unverified.
+
+**Never** put `"*"` in `allowedTools`. CAO treats it as yolo mode, launches
+`codex --yolo`, and discards the named profile. The doctor fails on a wildcard
+allowlist.
+
+The orchestration MCP server is launched by Codex outside the sandbox. That is
+what allows the read-only Supervisor to delegate; do not "fix" a delegation
+failure by relaxing the sandbox.
+
+### OpenCode (Workers — planned, not configured)
 
 - CAO support is experimental.
 - CAO supports OpenCode v1 and v2; v2 uses the Mini interface and requires
-  `--standalone` internally. Verify the installed generation before creating
-  profiles.
+  `--standalone` internally. The installed CLI is 2.3.0.
 - Permissions are written at `cao install` time. `cao launch --yolo` is a no-op
   for OpenCode; changing permissions requires reinstalling the profile.
 - A project-local `opencode.json` can override CAO's managed tool wiring.
   Avoid conflicting project configuration.
 - The first launch in a fresh CAO OpenCode config directory may install plugin
   dependencies and take several seconds.
+- CAO's OpenCode config directory is `~/.aws/opencode`, which does **not**
+  follow `CAO_HOME_DIR` and is not owner-only on this host.
 
-### Codex (Reviewer)
+### Claude Code (not active)
 
-- CAO launches Codex with `--yolo` by default, which disables Codex's sandbox.
-- For a read-only Reviewer, use a named Codex profile. Example future file
-  `~/.codex/cao_reviewer.config.toml`:
-
-  ```toml
-  sandbox_mode = "read-only"
-  approval_policy = "never"
-  ```
-
-  Reference it from the agent profile with `codexProfile: cao_reviewer`.
-- Do not use `allowedTools: ["*"]` or `cao launch --yolo` for the Reviewer;
-  either forces the bypass back on.
-- Interactive approval modes are unsuitable for unattended CAO terminals.
+- CAO enforces allowed/denied tools with native Claude Code flags, and it
+  supports a `plan` permission mode.
+- Claude Code remains an option for a future Planner if the Codex Planner proves
+  unsuitable. No Claude profile exists, and the installed CLI is not part of the
+  active architecture.
 
 ## 8. Doctor script
 
@@ -391,14 +588,32 @@ Exit status:
 - `1`: at least one FAIL result.
 
 The doctor checks command presence, versions, the CAO version pin, CAO's
-isolated interpreter, and the active tmux path. It reports the shadowed Ubuntu
-tmux without treating it as the active binary. It does not read auth state,
-environment variable values, or credential files, and it does not install or
-modify anything. It does not start the CAO server.
+isolated interpreter, the active tmux path, and the TASK 03 additions:
+
+- the active `CAO_HOME_DIR` matches the project pin;
+- the CAO home is owned by the current user, is mode `0700`, and is not on a
+  Windows filesystem;
+- both repository profiles pass `cao profile validate`, with the custom
+  `planner` role resolved against `cao config get agents.roles`; a custom role
+  that is not actually defined is a FAIL, not an advisory warning;
+- both profiles are present in the CAO agent store;
+- both Codex layers exist, are mode `0600`, and contain
+  `sandbox_mode = "read-only"` with `approval_policy = "never"`;
+- neither profile's `allowedTools` contains `*`.
+
+It reports the shadowed Ubuntu tmux without treating it as the active binary. It
+does not read auth state, environment variable values, or credential files, and
+it does not install or modify anything. It does not start the CAO server or
+launch an agent.
 
 The expected WARN is the system Python 3.10.12, which is deliberately unchanged.
-A missing `cao` or `cao-server`, a tmux below 3.3, or an incompatible CAO
+A missing `cao` or `cao-server`, a tmux below 3.3, a misconfigured CAO home, a
+missing or weakened Codex layer, a wildcard allowlist, or an incompatible CAO
 runtime is a FAIL.
+
+The doctor validates configuration, not behavior. It cannot prove the sandbox is
+in force at runtime; use `codex --profile <name> sandbox -- <cmd>` for that. See
+section 7.
 
 ## 9. Troubleshooting
 
@@ -408,13 +623,18 @@ runtime is a FAIL.
 | `tmux` reports 3.2a in a fresh shell | `~/.local/bin` not on that shell's `PATH` | Check the shell profile; do not silently edit startup files. |
 | `cao` not found after install | uv tool bin directory not on `PATH` | Check `uv tool dir --bin` and the shell path. |
 | `cao --version` is not 2.5.3 | An upgrade or another installation won | Reinstall the pinned command; do not use `cao update`. |
-| Server exits immediately | Port conflict, CAO home issue, or missing tmux | Read the traceback and `~/.aws/cli-agent-orchestrator/logs/`. |
+| CAO commands use the wrong data directory | `CAO_HOME_DIR` is not exported in that shell | Wrap the command with `scripts/cao-env.sh`, or source it from Bash or zsh. Check `bash scripts/doctor.sh` for the pin. |
+| Doctor reports `cao home mode` FAIL | The runtime directory was recreated with a permissive umask, or is on 9p | Run `bash scripts/cao-env.sh home`, then `chmod 700` the directory. Never locate it under `/mnt/c`. |
+| `cao profile validate` warns about `planner` | `planner` is a project-defined role | Expected; it is resolved by `cao config set agents.roles.planner`. A missing role definition is a real error. |
+| Codex refuses `--profile` | A legacy `[profiles.<name>]` table is present in `~/.codex/config.toml` | Remove the legacy table; this project uses `$CODEX_HOME/<name>.config.toml` layers instead. |
+| Codex agent can write files | `allowedTools` contains `*`, so CAO used `--yolo` and dropped the profile | Remove the wildcard and reinstall the profile; re-run the sandbox probe. |
+| Codex cannot delegate | The MCP server is missing from the profile, or the sandbox was widened | Do not relax the sandbox. Check `mcpServers` and the `-c mcp_servers.*` overrides in the built command. |
+| Server exits immediately | Port conflict, CAO home issue, or missing tmux | Read the traceback and the server log under the pinned CAO home, or `~/.local/state/cao-server.log`. |
 | CAO server port already in use | Another `cao-server` is running | Find it with `ss -ltnp`; stop it cleanly. Only one server should own a CAO home. |
 | `/health` works but `/` returns 404 | Packaged Web UI assets missing | Reinstall the pinned wheel and verify `web_ui/index.html` exists. |
 | Windows browser cannot reach localhost:9889 | WSL2 forwarding or server binding issue | Verify the listener is `127.0.0.1:9889`; test with Windows `curl.exe` before changing networking. |
-| CAO folders are mode 0777 | `~/.aws` is on the Windows 9p filesystem | Do not store secrets there; plan a `CAO_HOME_DIR` migration to ext4. |
 | OpenCode worker stays blank on first launch | Plugin dependencies are installing | Wait up to the provider initialization timeout; check the pane. |
-| Codex worker asks for approval | Interactive approval policy | Use a non-interactive `codexProfile`; CAO cannot answer approval prompts. |
+| OpenCode free model returns 429 | Free-tier usage limit reached | Report it; do not switch to a paid model without operator approval. |
 | Agent cannot see a file outside its worktree | Worktree path differs from main checkout | Provide the worker's own worktree path, not the operator's path. |
 
 ## 10. Known limitations
@@ -431,10 +651,20 @@ runtime is a FAIL.
 - The active tmux is selected by `PATH`. Non-interactive contexts with a
   restricted `PATH` may still resolve `/usr/bin/tmux` 3.2a; the doctor detects
   this.
-- CAO's data directory currently sits on the Windows filesystem through the
-  existing `~/.aws` symlink and has broad filesystem permissions.
-- No agent profile, authentication flow, provider session, or workflow has been
-  configured or executed.
+- `~/.aws/opencode` still resolves to the Windows filesystem and is not
+  owner-only. `CAO_HOME_DIR` does not redirect provider-specific directories.
+  Treat that path as world-readable and do not store secrets there.
+- `scripts/cao-env.sh` resolves its own location with `${BASH_SOURCE[0]:-$0}`,
+  so it can be sourced from Bash or zsh and also works as an executable
+  wrapper. The `exec` path does not return to the caller's shell.
+- The CAO home contains local state created before this task's final
+  configuration; nothing was migrated from the old `~/.aws` home, so any prior
+  session history there is inaccessible to the pinned configuration.
+- Both agent profiles are validated and their launch commands were inspected,
+  but **no agent has executed a real turn**. Terminal readiness detection,
+  model behavior, and reasoning-effort support are unverified. See
+  [model-routing.md](model-routing.md).
+- No Worker or Reviewer profile exists yet.
 
 ## 11. Security notes
 
@@ -446,4 +676,7 @@ runtime is a FAIL.
   substitute for rotation.
 - Review provider logs before sharing them; terminal output may contain
   sensitive repository content or tokens.
-- The CAO home is outside the repository and must not be committed.
+- The CAO home is outside the repository and must not be committed. It is
+  owner-only on ext4; keep it that way.
+- Do not add `"*"` to any profile's `allowedTools`; it silently disables the
+  Codex sandbox.
