@@ -59,6 +59,7 @@ class FramingTests(unittest.TestCase):
         channel.deadline = time.monotonic() + 1
         server.sendall(b'{"request_id":"one"}\n{"request_id":"two"}\n')
         self.assertEqual(sandbox_network.ipc_recv(channel), {"request_id": "one"})
+        channel.deadline = time.monotonic() + 1
         self.assertEqual(sandbox_network.ipc_recv(channel), {"request_id": "two"})
 
     def test_child_response_timeout_is_not_a_rejection(self):
@@ -68,7 +69,67 @@ class FramingTests(unittest.TestCase):
         channel = network.FramedConnection(client)
         channel.protocol_error = network.IpcProtocolError
         channel.deadline = time.monotonic() + 0.05
-        self.assertIsNone(sandbox_network.ipc_recv(channel))
+        with self.assertRaises(network.IpcProtocolError) as caught:
+            sandbox_network.ipc_recv(channel)
+        self.assertEqual(caught.exception.code, "timeout")
+        self.assertTrue(channel.failed)
+
+    def test_child_sends_do_not_reset_transaction_deadline(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        channel = network.FramedConnection(client)
+        channel.protocol_error = network.IpcProtocolError
+        channel.deadline = time.monotonic() + 0.1
+        original = channel.deadline
+        sandbox_network.ipc_send_raw(channel, b"a")
+        sandbox_network.ipc_send_raw(channel, b"b")
+        self.assertEqual(channel.deadline, original)
+        with self.assertRaises(network.IpcProtocolError) as caught:
+            sandbox_network.ipc_recv(channel)
+        self.assertEqual(caught.exception.code, "timeout")
+
+    def test_child_mismatched_response_poisoned(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        channel = network.FramedConnection(client)
+        channel.protocol_error = network.IpcProtocolError
+        channel.deadline = time.monotonic() + 1
+        server.sendall(b'{"request_id":"other","status":"ok","response":"SYNTHETIC_IPC_OK"}\n')
+        with self.assertRaises(network.IpcProtocolError) as caught:
+            sandbox_network.ipc_recv_bound(channel, network, "expected", expected_response="SYNTHETIC_IPC_OK")
+        self.assertEqual(caught.exception.code, "protocol_error")
+        self.assertTrue(channel.failed)
+
+    def test_child_classifies_bound_rejections(self):
+        for reason, expected in (("unknown_operation", "policy_rejected"),
+                                 ("endpoint_unreachable", "transport_failed")):
+            with self.subTest(reason=reason):
+                server, client = socket.socketpair()
+                try:
+                    channel = network.FramedConnection(client)
+                    channel.protocol_error = network.IpcProtocolError
+                    channel.deadline = time.monotonic() + 1
+                    server.sendall((json.dumps({"request_id": "id", "status": "rejected",
+                                                "error": reason}) + "\n").encode())
+                    category, _ = sandbox_network.ipc_recv_bound(channel, network, "id")
+                    self.assertEqual(category, expected)
+                finally:
+                    server.close()
+                    client.close()
+
+    def test_child_malformed_response_poisoned(self):
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        channel = network.FramedConnection(client)
+        channel.protocol_error = network.IpcProtocolError
+        channel.deadline = time.monotonic() + 1
+        server.sendall(b"{not-json}\n")
+        with self.assertRaises(network.IpcProtocolError) as caught:
+            sandbox_network.ipc_recv_bound(channel, network, "id")
+        self.assertEqual(network.classify_ipc_error(caught.exception.code), "protocol_error")
         self.assertTrue(channel.failed)
 
     def test_slow_fragmentation_does_not_extend_deadline(self):

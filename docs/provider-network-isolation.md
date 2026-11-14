@@ -158,6 +158,18 @@ cleanup ownership are not yet proven fail-closed. The older one-shot handler
 remains for compatibility. Do not treat this as a hardened production IPC
 boundary or a real provider transport.
 
+TASK 07B.6R3 keeps a child transaction deadline unchanged across sends and
+response receipt. Bound child responses use the shared schema validator and
+classify explicit rejection reasons; malformed and mismatched replies poison
+the child reader. Parent and child still establish independent deadlines: the
+parent does not receive a trusted transaction start from the controller, and
+the outer 120-second controller watchdog remains the overall bound.
+
+Cleanup evidence now separately records process-group absence, socketpair
+closure, listener and IPC-thread termination, closed ports and root removal.
+The smoke cannot pass before those checks succeed, but setup-failure ownership
+and fatal malformed-request handling still require further work.
+
 The synthetic IPC channel is a parent-owned Unix socketpair for fixed synthetic
 JSON requests. It is not an HTTP/HTTPS proxy and cannot carry OpenCode's real
 provider transport without a separate adapter. No credential-bearing proxy is

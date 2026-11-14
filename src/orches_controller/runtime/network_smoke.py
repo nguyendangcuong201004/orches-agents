@@ -48,6 +48,16 @@ def _ports_closed(ports: tuple[int, ...]) -> bool:
     return True
 
 
+def _process_group_gone(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError):
+        return False
+    return False
+
+
 class _ListenerThread(threading.Thread):
     def __init__(self, port: int, response: bytes) -> None:
         super().__init__(daemon=True)
@@ -221,7 +231,7 @@ def network_smoke(name: str) -> dict[str, Any]:
                     "egress_blocked", "direct_host_connect_denial", "descriptor_isolation",
                     "approved_synthetic_ipc", "unauthorized_ipc_denial")
         if all(checks[k] == "verified" for k in required) and proc.returncode == 0:
-            report["status"] = "passed"
+            report["status"] = "pending_cleanup"
             report["blockers"] = []
         else:
             report["status"] = "blocked"
@@ -265,11 +275,28 @@ def network_smoke(name: str) -> dict[str, Any]:
         # Complete cleanup requires: child exit, namespace root gone,
         # listeners stopped, and no surviving evaluation-owned sockets.
         listener_stopped = all(not t.is_alive() for t in (approved_listener, unapproved_listener, cao_listener))
+        listeners_closed = all(t.sock.fileno() == -1 for t in (approved_listener, unapproved_listener, cao_listener))
         sockets_gone = _ports_closed((APPROVED_PORT, UNAPPROVED_PORT, CAO_PORT))
+        endpoints_closed = parent_end.fileno() == -1 and child_end.fileno() == -1
+        group_gone = proc is not None and _process_group_gone(proc.pid)
+        if report.get("evidence") is not None:
+            report["evidence"]["cleanup"] = {
+                "child_exited": proc is not None and proc.poll() is not None,
+                "process_group_gone": group_gone,
+                "ipc_thread_stopped": not thread.is_alive() and ipc_thread_done.is_set(),
+                "socketpair_endpoints_closed": endpoints_closed,
+                "listener_threads_stopped": listener_stopped,
+                "listener_sockets_closed": listeners_closed,
+                "ports_closed": sockets_gone,
+                "sandbox_root_removed": not root.exists(),
+            }
         if (report.get("cleanup") == "verified" and listener_stopped and sockets_gone
                 and not thread.is_alive() and ipc_thread_done.is_set()
+                and endpoints_closed and listeners_closed and group_gone
                 and proc is not None and proc.poll() is not None):
             report["checks"]["process_cleanup"] = "verified"
+            if report["status"] == "pending_cleanup":
+                report["status"] = "passed"
         else:
             report["checks"]["process_cleanup"] = "blocked"
             report["cleanup"] = "failed"

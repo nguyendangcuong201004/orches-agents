@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -45,12 +46,32 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
         )
         for dimension in required:
             self.assertEqual(result["checks"][dimension], "verified", dimension)
+        self.assertTrue(all(result["evidence"]["cleanup"].values()))
+        evidence = layout._root_path(self.name) / "logs" / "network-smoke.json"
+        self.assertEqual(json.loads(evidence.read_text()), result)
 
     def test_cleanup_failure_cannot_pass(self):
         with patch.object(network_smoke, "_ports_closed", return_value=False):
             result = network_smoke.network_smoke(self.name)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertEqual(result["checks"]["process_cleanup"], "blocked")
+
+    def test_surviving_process_group_blocks_success(self):
+        with patch.object(network_smoke, "_process_group_gone", return_value=False):
+            result = network_smoke.network_smoke(self.name)
+        self.assertEqual(result["status"], "cleanup_failed")
+        self.assertFalse(result["evidence"]["cleanup"]["process_group_gone"])
+
+    def test_evidence_write_failure_blocks_success(self):
+        original = Path.open
+        def open_with_failure(path, *args, **kwargs):
+            if path.name == "network-smoke.json":
+                raise OSError("injected evidence failure")
+            return original(path, *args, **kwargs)
+        with patch.object(Path, "open", open_with_failure):
+            result = network_smoke.network_smoke(self.name)
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("sanitized_report_write_failed", result["blockers"])
 
 
 if __name__ == "__main__":

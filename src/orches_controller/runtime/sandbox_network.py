@@ -75,10 +75,15 @@ def ipc_recv(channel, timeout=5.0):
         line = channel.recv_frame(channel.deadline)
         result = json.loads(line.decode("utf-8"))
         if time.monotonic() >= channel.deadline:
-            return None
+            raise channel.protocol_error("timeout")
+        channel.deadline = None
         return result
-    except (UnicodeDecodeError, json.JSONDecodeError, channel.protocol_error):
-        return None
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        channel.failed = True
+        raise channel.protocol_error("invalid_encoding") from exc
+    except channel.protocol_error:
+        channel.failed = True
+        raise
 
 
 def ipc_send(channel, obj):
@@ -88,9 +93,42 @@ def ipc_send(channel, obj):
 
 
 def ipc_send_raw(channel, data):
-    channel.deadline = time.monotonic() + 5.0
-    channel.sock.settimeout(max(0.001, channel.deadline - time.monotonic()))
-    channel.sock.sendall(data)
+    if channel.failed:
+        raise channel.protocol_error("connection_closed")
+    if getattr(channel, "deadline", None) is None:
+        channel.deadline = time.monotonic() + 5.0
+    remaining = channel.deadline - time.monotonic()
+    if remaining <= 0:
+        channel.failed = True
+        raise channel.protocol_error("timeout")
+    try:
+        channel.sock.settimeout(remaining)
+        channel.sock.sendall(data)
+    except socket.timeout as exc:
+        channel.failed = True
+        raise channel.protocol_error("timeout") from exc
+    except OSError as exc:
+        channel.failed = True
+        raise channel.protocol_error("interrupted_connection") from exc
+
+
+def ipc_recv_bound(channel, framing, request_id, *, expected_response=None):
+    """Receive and classify one exact response; malformed replies poison IPC."""
+    deadline = channel.deadline
+    response = ipc_recv(channel)
+    if (time.monotonic() >= deadline
+            or not framing.validate_ipc_response(response, request_id=request_id,
+                                                  expected_response=expected_response)):
+        channel.failed = True
+        if time.monotonic() >= deadline:
+            raise channel.protocol_error("timeout")
+        raise channel.protocol_error("protocol_error")
+    if response["status"] == "ok":
+        return "ok", response
+    category = framing.classify_ipc_error(response["error"])
+    if category in ("protocol_error", "timeout", "connection_closed"):
+        channel.failed = True
+    return category, response
 
 
 def main():
@@ -212,39 +250,37 @@ def main():
     try:
         req = {"request_id": "req-approved", "operation": "synthetic_probe", "target": "approved_fixture"}
         ipc_send(channel, req)
-        resp = ipc_recv(channel, 5.0)
-        if (isinstance(resp, dict) and set(resp) == {"request_id", "status", "response"}
-                and resp.get("status") == "ok"
-                and resp.get("request_id") == "req-approved"
-                and resp.get("response") == "SYNTHETIC_IPC_OK"):
+        category, resp = ipc_recv_bound(channel, framing, "req-approved",
+                                        expected_response="SYNTHETIC_IPC_OK")
+        if category == "ok":
             ipc_approved = True
             ipc_response = resp.get("response")
-    except OSError:
+    except (OSError, framing.IpcProtocolError):
         ipc_approved = False
 
     def rejection_ok(request_id, error):
-        resp = ipc_recv(channel, 5.0)
-        return resp == {"status": "rejected", "request_id": request_id, "error": error}
+        category, resp = ipc_recv_bound(channel, framing, request_id)
+        return category == "policy_rejected" and resp["error"] == error
 
     # unknown operation
     try:
         ipc_send(channel, {"request_id": "req-1", "operation": "unknown_op", "target": "approved_fixture"})
         denials["unknown_operation"] = rejection_ok("req-1", "unknown_operation")
-    except OSError:
+    except (OSError, framing.IpcProtocolError):
         denials["unknown_operation"] = False
 
     # unknown target
     try:
         ipc_send(channel, {"request_id": "req-2", "operation": "synthetic_probe", "target": "evil"})
         denials["unknown_target"] = rejection_ok("req-2", "unknown_target")
-    except OSError:
+    except (OSError, framing.IpcProtocolError):
         denials["unknown_target"] = False
 
     # extra field
     try:
         ipc_send(channel, {"request_id": "req-3", "operation": "synthetic_probe", "target": "approved_fixture", "extra": "x"})
         denials["extra_field"] = rejection_ok("req-3", "extra_field")
-    except OSError:
+    except (OSError, framing.IpcProtocolError):
         denials["extra_field"] = False
 
     # invalid encoding
@@ -252,14 +288,14 @@ def main():
         ipc_send_raw(channel, b"\xff\xfe\x00\n")
         resp = ipc_recv(channel, 5.0)
         denials["invalid_encoding"] = resp == {"status": "rejected", "error": "invalid_encoding"}
-    except OSError:
+    except (OSError, framing.IpcProtocolError):
         denials["invalid_encoding"] = False
 
     # relay attempt
     try:
         ipc_send(channel, {"request_id": "req-6", "operation": "relay", "target": "approved_fixture", "destination": "127.0.0.1:80"})
         denials["relay_attempt"] = rejection_ok("req-6", "extra_field")
-    except OSError:
+    except (OSError, framing.IpcProtocolError):
         denials["relay_attempt"] = False
 
     # Framing failure poisons the connection, so this probe must be last.
@@ -268,7 +304,7 @@ def main():
         ipc_send_raw(channel, raw)
         resp = ipc_recv(channel, 5.0)
         denials["oversized"] = resp == {"status": "rejected", "error": "oversized_request"}
-    except OSError:
+    except (OSError, framing.IpcProtocolError):
         denials["oversized"] = False
 
     try:
