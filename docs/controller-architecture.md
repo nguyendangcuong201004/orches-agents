@@ -12,8 +12,8 @@ Human -> Planner -> proposed plan -> human approval -> manifest
       -> independent Reviewer -> human merge decision
 ```
 
-Only the manifest validation and mock-approval portion exists. No real approval
-store, CAO adapter, Reviewer adapter, session creation, runtime verification,
+Manifest validation, mock approval and a candidate **inspection-only** adapter
+exist. No real approval store, execution adapter, Reviewer adapter, session creation, runtime verification,
 provider authentication, task execution, merge gate or network control exists.
 The optional Supervisor proposes actions; it is not an authority. AWS CAO
 remains the intended session/terminal infrastructure, not an engine reimplemented
@@ -35,7 +35,60 @@ of the input as-is; **any caller can use it**, so it is not proof of human
 approval, a real operator action, or permission to execute. Every result sets
 `runtime_allowed` to `false`, including `accepted_dry_run`. A Reviewer result
 also explicitly reports that its effective configuration is not verified.
-The program never invokes CAO, Codex, OpenCode, Git, a shell, or a network.
+Without `--preflight`, the program never invokes CAO, Codex, OpenCode, Git, a
+shell, or a network. The optional preflight uses Git only to inspect the
+candidate checkout and executes a candidate-venv Python inspection helper;
+it does not invoke provider CLIs or a CAO server.
+
+### Candidate preflight
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3.13 -m orches_controller config/example-task.json --mock-approval --preflight
+```
+
+Preflight exits **1** whenever admission, candidate inspection or security
+readiness is invalid or unverified. It currently always exits 1 because
+runtime security is not verified; `admission_valid` and
+`candidate_contract_verified` may nevertheless be true. Existing dry-run exit
+semantics without `--preflight` are unchanged.
+
+The adapter uses only `~/.local/state/orches-agents/candidate-07a`, the exact
+source revision `f31e6163042f23407c129ddeb9657168878fe31d`, a clean checkout,
+the recorded wheel SHA-256 and matching installed CAO package files. A `2.5.4`
+version string alone is not accepted as identity. The candidate's dependencies,
+system interpreter and the project code are trusted inputs, not fully verified
+or OS-sandboxed. Same-user tampering and changes between inspection and use
+remain possible. The private provider builder APIs are revision-specific
+inspection interfaces, not a supported live integration contract.
+
+Only after admission and identity checks does the parent invoke the candidate
+Python with a fresh project-local temporary HOME, XDG, CAO and CODEX_HOME.
+The helper uses candidate profile parsing, permission/delegation resolution,
+plugin merge, and provider command builders without executing their output.
+It blocks subprocess creation during inspection and emits only fixed booleans
+and a native permission mapping, not commands or environment values. Worker v2
+generation and missing-flag behavior are exercised against **mocked** probe
+output, not the installed OpenCode binary. The candidate's computed managed
+OpenCode path is checked relative to the synthetic HOME. Neither check proves
+the real process, runtime path, plugin inventory, or effective configuration.
+
+The preflight result separates `admission_valid`,
+`candidate_contract_verified` (the inspected baseline only),
+`configuration_verified`, `security_preflight_passed`, and `runtime_allowed`.
+The last three remain false. Its preview hashes task ID, plan reference,
+repository and quality-gate names rather than echoing potentially sensitive
+input; revisions and pinned routing are shown. Working directory and intended
+per-role HOME/XDG/CODEX_HOME remain planned and unverified, not validated
+runtime paths. Hashes can still reveal equality or enable guessing.
+
+The candidate Worker maps `fs_*` and `execute_bash` to read/write/edit/glob/
+grep/bash, denies task/question/web tools, but also independently allows
+`skill` and `todowrite`. The skill permission and actual plugin contributions
+are unverified blockers, not evidence of safe isolation. A no-MCP candidate
+Supervisor can no longer directly use CAO handoff/assign/workflow messaging.
+The Reviewer remains blocked until its separate CODEX_HOME, effective
+MCP/plugin inventory, read-only configuration and authentication can be
+verified at the exact launch boundary.
 
 ## Manifest and policy
 
@@ -84,7 +137,11 @@ mock record. The CLI's mock flag constructs that record from the same input,
 so this is a test of binding, **not a trustworthy approval mechanism**. A
 future implementation needs an independent operator-controlled approval record
 or explicit trusted operator action, authenticated identity, immutable inputs,
-revocation/replay handling, and atomic revalidation at launch. Never promote a
+revocation/replay handling, and atomic revalidation at launch. Its minimum
+interface must independently attest the exact manifest and policy digests,
+base and review revisions, operator identity, scope and expiration, and return
+a verifiable, non-replayable decision; the agent cannot supply this attestation.
+Never promote a
 mock record to production authorization.
 
 Output includes a plan containing only validated role/routing values, fixed
@@ -144,3 +201,10 @@ configuration and authentication, exact launch-boundary verification,
 candidate provenance/dependency review, controlled migration and separately
 authorized real provider tests. These requirements are not satisfied by this
 controller. No automatic migration, inference, fallback, PR or merge is enabled.
+
+The first live pilot additionally needs an explicitly approved manifest and
+independent operator authorization, a reviewed CAO adapter and immutable
+artifacts, validated workspace/revision and check definitions, secret-safe
+effective MCP/plugin and provider-policy inspection at launch, controlled
+credentials and cost limits, and a tested stop/rollback procedure. A trusted
+local pilot is an explicit risk acceptance, not equivalent to OS isolation.
