@@ -6,6 +6,12 @@ perform the migration, validate effective launch-time configuration, authorize
 a human, or launch agents. Runtime prerequisites and this plan's no-upgrade
 decision remain in force.
 
+**TASK 07A.3 update:** an inspection-only controller adapter checks the pinned
+candidate source and installed package and exercises command builders in a
+synthetic environment. It does not establish effective Reviewer MCP isolation,
+Worker OS isolation, actual runtime paths, or authorization. See
+[controller-architecture.md](controller-architecture.md).
+
 **Decision: do not upgrade or launch agents yet.** Select upstream commit
 [`f31e6163042f23407c129ddeb9657168878fe31d`](https://github.com/awslabs/cli-agent-orchestrator/commit/f31e6163042f23407c129ddeb9657168878fe31d)
 as a **candidate for future isolated evaluation**, not an approved production

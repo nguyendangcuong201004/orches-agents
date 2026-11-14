@@ -25,6 +25,9 @@ The offline [controller policy](controller-architecture.md) independently pins
 these same model choices and rejects overrides, including paid fallback. This is
 dry-run admission, not runtime enforcement. Its proposed Supervisor profile has
 no direct CAO MCP grant and is not the installed profile in this table.
+TASK 07A.3's offline candidate preflight compares the parsed profiles and
+candidate command builders against these pins; generation detection uses
+synthetic fixtures and is not a live provider or model test.
 
 | Role | Provider | Model | Reasoning effort | Enforcement |
 | --- | --- | --- | --- | --- |

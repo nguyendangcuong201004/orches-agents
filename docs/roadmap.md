@@ -8,6 +8,12 @@ Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
 ## TASK 07A.2 — Guarded controller admission
 
+**TASK 07A.3 update:** the offline controller can inspect the pinned candidate
+profile and non-executing command builders with synthetic inputs; the preview
+does not establish effective runtime configuration or authorize a launch. See
+[controller architecture](controller-architecture.md). Controlled Local Pilot
+Preparation remains a later, separately authorized task.
+
 **Status:** Offline implementation; runtime integration remains blocked.
 The [controller](controller-architecture.md) validates strict manifests and
 fixed role policy, produces sanitized dry-run decisions and uses mock-only
