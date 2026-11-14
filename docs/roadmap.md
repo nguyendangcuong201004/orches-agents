@@ -13,6 +13,12 @@ adds a pinned contract, disposable layout and synthetic lifecycle test. The
 candidate server remains unstarted because startup plugin/flow, dependency and
 actual isolation prerequisites are unresolved; live operation is no-go.
 
+**TASK 07B.3R update:** the candidate startup path is inventoried and one
+provider-free CAO `/health` lifecycle is verified inside a private namespace
+with owned shutdown. Live AI pilot remains blocked on dependency review,
+provider egress, credentials, effective Worker/Reviewer controls and human
+approval. See [candidate-startup-hardening.md](candidate-startup-hardening.md).
+
 **TASK 07B.2 update:** the separate [synthetic Reviewer
 fixture](reviewer-runtime-isolation.md) tests a hash-bound read-only snapshot,
 independent synthetic configuration and no-egress process. Real Codex

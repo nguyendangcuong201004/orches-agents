@@ -34,6 +34,11 @@ checks a hash-bound read-only snapshot and isolated configuration. Its mock
 verdict does not establish live Codex capabilities or authorize a merge.
 The [controlled runtime assessment](controlled-runtime-integration.md)
 adds a pinned contract and disposable layout but blocks candidate server
+The separate [candidate startup hardening](candidate-startup-hardening.md)
+inventories the real lifespan and verifies one provider-free `/health` lifecycle
+inside a private namespace. A healthy API is infrastructure evidence only; it
+authorizes no agent, provider or model operation.
+
 startup until its actual environment, startup plugins and lifecycle can be
 contained. Its stand-in lifecycle test is not CAO.
 

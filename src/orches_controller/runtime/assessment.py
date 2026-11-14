@@ -11,7 +11,7 @@ from ..pilot import harness
 from ..preflight import PROJECT
 from ..reviewer_runtime import launcher as reviewer
 from ..reviewer_runtime import snapshot as reviewer_snapshot
-from . import contract, identity, layout
+from . import contract, identity, layout, startup
 
 
 def _item(status: str, evidence: str, scope: str, limitation: str) -> dict[str, str]:
@@ -61,11 +61,18 @@ def assess(pilot_name: str | None = None) -> dict[str, Any]:
     runtime_contract = contract.load_contract()
     contract_ok = contract.valid_contract(runtime_contract, rules)
     candidate = identity.identity()
+    for key in ("dependency_record_integrity", "dependency_provenance",
+                "dependency_security_review", "system_startup_hooks"):
+        candidate.setdefault(key, "unverified")
     manifest = load_json((PROJECT / "config/example-task.json").read_text(encoding="utf-8"))
     admission = evaluate(manifest, rules, mock_approval(manifest, rules, manifest["target_base_revision"]))
     candidate_complete = all(candidate.get(key) == "verified" for key in (
         "package_identity", "source_origin", "server_wrapper", "dependency_inventory",
     ))
+    try:
+        startup_policy = startup.plugin_policy()
+    except (OSError, ValueError, TypeError, KeyError):
+        startup_policy = {"plugins_allowlisted": False}
     checks = {
         "admission": _item("verified" if admission["decision"] == "accepted_dry_run" else "blocked",
                            "config/example-task.json", "mock-only example", "not human approval"),
@@ -74,12 +81,21 @@ def assess(pilot_name: str | None = None) -> dict[str, Any]:
         "candidate_identity": _item("verified" if candidate_complete else "blocked",
                                     "candidate-07a recorded wheel and source",
                                     "source and installed candidate package", "interpreter/dependencies unverified"),
-        "dependency_integrity": _item(candidate["dependency_artifact_integrity"], "candidate inventory",
-                                      "118 distribution metadata entries", "dependency artifact bytes not verified"),
+        "dependency_integrity": _item(candidate["dependency_record_integrity"], "installed RECORD files",
+                                      "sha256-listed installed files across 118 distributions",
+                                      "local RECORD only; not upstream provenance"),
+        "dependency_provenance": _item(candidate["dependency_provenance"], "recorded wheel and inventory pins",
+                                       "candidate source and project wheel", "no upstream attestation"),
+        "dependency_security_review": _item(candidate["dependency_security_review"], "no audit performed",
+                                            "dependency inventory", "no vulnerability scan"),
+        "startup_policy": _item("verified" if startup_policy["plugins_allowlisted"] else "blocked",
+                                "config/candidate-startup-inventory.json",
+                                "pinned startup call graph", "no supported global plugin/flow disable"),
         "python_startup_hooks": _item(candidate["system_startup_hooks"], "system Python and venv paths",
-                                      "static file inspection", "system sitecustomize execution in venv unverified"),
-        "candidate_infrastructure": _item("blocked", "candidate source lifespan", "startup inspection only",
-                                          "plugins and flow daemon load; server not started"),
+                                      "static file inspection", "interpreter bytes locally pinned only"),
+        "candidate_infrastructure": _item("unverified", "runtime/candidate.py + sandbox_child.py",
+                                          "provider-free namespace health test",
+                                          "not run by this read-only assessment"),
         "runtime_environment": _item("unverified", "runtime layout contract", "planned variables",
                                      "actual candidate process environment not observed"),
         "synthetic_worker": _item("unverified", "tests/isolation/test_isolation.py", "separate fixture",

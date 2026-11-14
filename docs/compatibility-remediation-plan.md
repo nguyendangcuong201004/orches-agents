@@ -18,6 +18,14 @@ disposable layout, but blocks server startup. Candidate lifespan loads event
 plugins and background flows, and the required runtime boundary and complete
 dependency/interpreter integrity are not established.
 
+**TASK 07B.3R update:** the candidate server was started once in a private
+mount/network/PID namespace with a disposable CAO home; `/health` answered from
+that exact process and the owned process group and endpoint were verified shut
+down. Startup side effects are inventoried and installed files match RECORD
+hashes. Dependency security review, upstream provenance, provider egress,
+credentials, Reviewer effective isolation and human approval remain blockers;
+no AI execution is authorized.
+
 **Decision: do not upgrade or launch agents yet.** Select upstream commit
 [`f31e6163042f23407c129ddeb9657168878fe31d`](https://github.com/awslabs/cli-agent-orchestrator/commit/f31e6163042f23407c129ddeb9657168878fe31d)
 as a **candidate for future isolated evaluation**, not an approved production

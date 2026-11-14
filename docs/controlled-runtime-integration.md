@@ -8,6 +8,13 @@ does not yet contain a candidate-server launch backend; it cannot be made to
 launch one by supplying a flag or synthetic evidence. `runtime_allowed` remains
 false. No provider, MCP server, agent session or inference was launched.
 
+**TASK 07B.3R update:** candidate startup is now inventoried from pinned
+source, installed-file RECORD integrity and Python startup hooks are verified,
+and one provider-free `cao-server` start → `/health` → shutdown ran inside a
+private namespace with owned process and endpoint checks. Dependency security,
+upstream provenance and all live AI controls remain unresolved, so the pilot is
+still no-go. See [candidate-startup-hardening.md](candidate-startup-hardening.md).
+
 ## Run the assessment
 
 From the project root:
@@ -18,6 +25,7 @@ python3.13 -m orches_controller.runtime assess
 python3.13 -m orches_controller.runtime prepare --name eval-01
 python3.13 -m orches_controller.runtime infrastructure-smoke --name eval-01
 python3.13 -m orches_controller.runtime fixture-smoke
+python3.13 -m orches_controller.runtime candidate-health --name eval-02
 ```
 
 `assess` is read-only and exits 1 because the live decision is no-go. It does
@@ -60,6 +68,14 @@ blockers are:
 No caller-supplied value or passing mock can remove these blockers. A new
 reviewed implementation is needed before candidate startup; there is no
 fallback to the host network or active CAO home.
+
+`candidate-health` is the only action that may start the pinned candidate
+server. It refuses to run unless contract, identity, RECORD integrity,
+interpreter hooks, startup policy, layout and namespace support all pass, then
+performs one private-namespace health request and owned shutdown. It requires a
+fresh, unused layout and writes evidence once. The current result is
+`status: passed` for that infrastructure scope only, with `runtime_allowed`
+still false.
 
 `fixture-smoke` is explicitly **not CAO**. It starts one fixed Python stand-in
 with a local Unix socket under an ignored temporary directory, verifies its
