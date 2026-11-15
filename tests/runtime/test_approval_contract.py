@@ -7,6 +7,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
@@ -84,6 +85,25 @@ class ApprovalContractTests(unittest.TestCase):
                 self.request, self.auth, self.policy, now=1000), range(8)))
         self.assertEqual(sum(outcomes), 1)
         self.assertFalse(OfflineConsumer(self.path).consume_fixture(self.request, self.auth, self.policy, now=1000))
+
+    def test_restoring_old_snapshot_allows_fixture_replay(self):
+        """Document an unresolved threat; this is not an anti-rollback test pass."""
+        self.assertTrue(self.issuer.issue_fixture(self.request, self.auth, self.policy, now=1000))
+        snapshot = self.path.parent / "old-snapshot.sqlite"
+        with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(snapshot)) as backup:
+            source.backup(backup)
+        self.assertTrue(self.consumer.consume_fixture(self.request, self.auth, self.policy, now=1000))
+        with closing(sqlite3.connect(snapshot)) as backup, closing(sqlite3.connect(self.path)) as target:
+            backup.backup(target)
+        # SQLite backup restores bytes without replacing the inode. No protected
+        # external state exists, so the same consumer can accept the replay.
+        self.assertTrue(self.consumer.consume_fixture(self.request, self.auth, self.policy, now=1000))
+
+    def test_claimed_operator_and_request_digest_cannot_be_changed(self):
+        for authorization in (replace(self.auth, operator_identity="forged"),
+                              replace(self.auth, request_digest="0" * 64)):
+            self.assertFalse(verify_fixture(self.request, authorization, self.policy,
+                                            self.state, now=1000)[0])
 
     def test_revocation_and_expiration(self):
         self.assertTrue(self.issuer.issue_fixture(self.request, self.auth, self.policy, now=1000))

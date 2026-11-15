@@ -3,6 +3,8 @@
 **Scope: synthetic offline fixtures only.** No component here authenticates a
 real operator, creates a live approval, or enables execution. The runtime
 decision remains [NO_SAFE_RUNTIME_AVAILABLE](adr-07b9-process-containment.md).
+The [trusted issuer ADR](adr-07b11-trusted-issuer.md) records the current
+`NO_TRUSTED_ISSUER_AVAILABLE` decision and the proposed anti-rollback boundary.
 
 ## Actors and threat model
 
