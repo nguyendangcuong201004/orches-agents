@@ -340,3 +340,8 @@ uninterruptible kernel operations, including synchronous process creation.
 Forced termination also cannot supply the inner process's cleanup evidence.
 Synthetic launcher ownership and untrusted OpenCode supervision remain blocked;
 normal synthetic namespace acceptance is not proof of adversarial containment.
+
+TASK 07B.9 selects **NO_SAFE_RUNTIME_AVAILABLE** based on read-only local
+capability evidence; see [the process containment ADR](adr-07b9-process-containment.md).
+This decision does not authorize a live Worker or change the existing
+supervisor.

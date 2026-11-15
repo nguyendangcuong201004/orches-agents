@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .worker_config import validate_managed_config
+from .containment_capabilities import inspect_local_capabilities
 from .worker_contract import hermetic_contract, validate_hermetic_contract
 
 from .worker_runtime import (
@@ -50,6 +51,8 @@ CHECKS = (
     "synthetic_evaluation_ownership", "namespace_launcher_ownership",
     "synthetic_descendant_termination", "process_group_escape_prevention",
     "real_opencode_supervision",
+    "process_container_availability", "cgroup_delegation",
+    "launcher_race_protection", "fresh_interpreter_startup",
 )
 
 
@@ -96,6 +99,16 @@ def worker_preflight() -> dict[str, Any]:
     checks: dict[str, dict[str, str]] = {key: _status("unverified") for key in CHECKS}
     blockers: list[str] = []
     evidence: dict[str, Any] = {}
+    capabilities = inspect_local_capabilities()
+    evidence["process_container_capabilities"] = capabilities
+    for key, reason in (
+        ("process_container_availability", "no_verified_owned_process_container"),
+        ("cgroup_delegation", "delegation_not_independently_verified"),
+        ("launcher_race_protection", "pre_execution_container_membership_not_established"),
+        ("fresh_interpreter_startup", "existing_supervisor_uses_fork"),
+    ):
+        checks[key] = {"status": "blocked", "scope": "offline_readiness",
+                       "evidence": "read_only_capability_metadata", "reason": reason}
 
     managed, managed_blockers = _inspect_managed_config()
     blockers.extend(managed_blockers)
