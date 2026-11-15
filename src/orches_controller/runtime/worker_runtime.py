@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -75,19 +76,33 @@ class WorkerRuntimeSpec:
         )
 
     def validate(self) -> None:
+        for value, length in ((self.task_manifest_sha256, 64), (self.workspace_revision, 40),
+                              (self.managed_config_sha256, 64), (self.network_policy_digest, 64)):
+            if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{" + str(length) + r"}", value) is None:
+                raise ValueError("invalid binding digest")
+        if (not isinstance(self.workspace_identity, str) or
+                not self.workspace_identity.startswith("/") or
+                str(Path(self.workspace_identity)) != self.workspace_identity or
+                ".." in Path(self.workspace_identity).parts):
+            raise ValueError("invalid workspace identity")
+        if (not isinstance(self.worker_executable_identity, str) or
+                re.fullmatch(re.escape(str(OPENCODE_EXECUTABLE)) + r":[0-9a-f]{64}",
+                             self.worker_executable_identity) is None):
+            raise ValueError("invalid executable identity")
+        if not isinstance(self.authentication_scope, str) or not self.authentication_scope:
+            raise ValueError("invalid authentication scope")
         if self.model != WORKER_MODEL:
-            raise ValueError("worker model is not the pinned free-tier model")
+            raise ValueError("worker model is not the pinned project model")
         if not self.model.endswith("#" + self.reasoning_variant):
             raise ValueError("worker reasoning variant does not match model")
         if self.reasoning_variant != WORKER_VARIANT:
             raise ValueError("unsupported worker reasoning variant")
-        if self.execution_timeout_seconds <= 0 or self.request_budget <= 0:
-            raise ValueError("worker runtime bounds must be positive")
-        allowed_git = set(GIT_OPERATIONS)
-        if any(operation not in allowed_git for operation in self.git_operations):
-            raise ValueError("worker git operations exceed the approved set")
-        if "push" in self.git_operations or "merge" in self.git_operations:
-            raise ValueError("worker git push/merge is forbidden")
+        if (type(self.execution_timeout_seconds) is not int or
+                self.execution_timeout_seconds != DEFAULT_TIMEOUT_SECONDS or
+                type(self.request_budget) is not int or self.request_budget != DEFAULT_REQUEST_BUDGET):
+            raise ValueError("worker runtime bounds mismatch")
+        if self.git_operations != GIT_OPERATIONS:
+            raise ValueError("worker git operations mismatch")
 
     def to_mapping(self) -> dict[str, Any]:
         return {
@@ -188,9 +203,23 @@ def validate_authorization(
     return True, "authorized"
 
 
-def build_worker_command(spec: WorkerRuntimeSpec, *, workspace: str, message: str) -> list[str]:
-    """Build the intended OpenCode argv. This function never executes it."""
+def build_worker_command(spec: WorkerRuntimeSpec, *, workspace: str, message: str,
+                         expected_spec: WorkerRuntimeSpec,
+                         managed_config: dict[str, Any]) -> list[str]:
+    """Build an unverified argv sketch; caller must independently trust expected_spec.
+
+    This does not launch, configure a working directory, or enforce permissions,
+    budgets, isolation, identity, or authorization at runtime.
+    """
+    from .worker_config import validate_managed_config
+
     spec.validate()
+    expected_spec.validate()
+    if spec != expected_spec:
+        raise ValueError("worker runtime binding mismatch")
+    _, errors = validate_managed_config(json.dumps(managed_config))
+    if errors or digest(managed_config) != spec.managed_config_sha256:
+        raise ValueError("managed configuration binding mismatch")
     if workspace != spec.workspace_identity:
         raise ValueError("worker workspace does not match the bound identity")
     if not isinstance(message, str) or not message:

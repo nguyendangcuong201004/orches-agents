@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from pathlib import Path
 from typing import Any
+
+from .worker_config import validate_managed_config
+from .worker_contract import hermetic_contract, validate_hermetic_contract
 
 from .worker_runtime import (
     DEFAULT_REQUEST_BUDGET,
@@ -40,48 +42,25 @@ CHECKS = (
     "cost_and_quota_enforcement",
     "stop_recovery_readiness",
     "first_run_plugin_behavior",
+    "project_policy_validity", "installed_cli_schema_validity",
+    "effective_runtime_permissions", "configuration_inheritance",
+    "model_identifier_compatibility", "hermetic_filesystem_contract",
+    "hermetic_environment_contract", "process_ownership", "request_accounting",
+    "cost_enforcement", "authentication_isolation", "durable_operator_approval",
 )
 
 
 def _status(value: str) -> dict[str, Any]:
-    return {"status": value, "scope": "offline_inspection", "limitation": None}
+    return {"status": value, "scope": "offline_inspection", "evidence": "none",
+            "reason": "not_established" if value != "verified" else None}
 
 
 def _inspect_managed_config() -> tuple[dict[str, Any], list[str]]:
-    blockers: list[str] = []
     try:
-        data = json.loads(MANAGED_CONFIG.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError):
+        text = MANAGED_CONFIG.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
         return {}, ["managed_worker_configuration_unreadable"]
-    if not isinstance(data, dict):
-        return {}, ["managed_worker_configuration_invalid"]
-    if data.get("model") != WORKER_MODEL:
-        blockers.append("managed_worker_model_mismatch")
-    variant = str(data.get("model", "")).rsplit("#", 1)[-1]
-    if variant != WORKER_VARIANT:
-        blockers.append("managed_worker_variant_mismatch")
-    if data.get("provider") not in (None, "opencode_cli"):
-        blockers.append("managed_worker_provider_mismatch")
-    if "fallback" in data or "disabled_providers" in data:
-        # Fallback is not configured; explicit fallback keys are rejected.
-        if data.get("fallback") not in (None, False):
-            blockers.append("managed_worker_fallback_configured")
-    mcp = data.get("mcp", {})
-    plugins = data.get("plugin", [])
-    if mcp:
-        blockers.append("managed_worker_unexpected_mcp_server")
-    if plugins:
-        blockers.append("managed_worker_unexpected_plugin")
-    if not isinstance(mcp, dict) or not isinstance(plugins, list):
-        blockers.append("managed_worker_mcp_plugin_schema_invalid")
-    permissions = data.get("permission", {})
-    if not isinstance(permissions, dict):
-        blockers.append("managed_worker_permission_schema_invalid")
-    else:
-        denied = {key for key, value in permissions.items() if value == "deny"}
-        if "bash" not in denied or "webfetch" not in denied:
-            blockers.append("managed_worker_shell_or_network_not_denied")
-    return data, blockers
+    return validate_managed_config(text)
 
 
 def parse_opencode_version(output: str) -> str | None:
@@ -121,7 +100,8 @@ def worker_preflight() -> dict[str, Any]:
     if managed and not managed_blockers:
         # Static project checks do not validate the installed CLI's schema or
         # effective configuration inheritance.
-        checks["managed_configuration_validity"] = _status("unverified")
+        checks["managed_configuration_validity"] = _status("verified")
+        checks["project_policy_validity"] = _status("verified")
         checks["model_pin"] = _status("verified")
 
     executable_ok, executable_identity, executable_blockers = _executable_identity(OPENCODE_EXECUTABLE)
@@ -132,7 +112,38 @@ def worker_preflight() -> dict[str, Any]:
         checks["opencode_executable_identity"] = _status("unverified")
         checks["opencode_executable_exists"] = _status("verified")
         checks["opencode_local_digest"] = _status("verified")
+    elif executable_blockers:
+        checks["opencode_local_digest"] = {
+            "status": "blocked", "scope": "configured_executable_file",
+            "evidence": "none", "reason": executable_blockers[0],
+        }
+        if "opencode_executable_unavailable" in executable_blockers:
+            checks["opencode_executable_exists"] = {
+                "status": "blocked", "scope": "configured_executable_file",
+                "evidence": "none", "reason": "configured_regular_executable_not_found",
+            }
 
+    if managed_blockers:
+        checks["project_policy_validity"] = _status("blocked")
+        checks["managed_configuration_validity"] = _status("blocked")
+        for key in ("project_policy_validity", "managed_configuration_validity"):
+            checks[key]["reason"] = ",".join(managed_blockers)
+        if "managed_worker_model_mismatch" in managed_blockers:
+            checks["model_pin"] = {"status": "blocked", "scope": "project_configuration_only",
+                                   "evidence": "project_config", "reason": "configured_model_mismatch"}
+    if validate_hermetic_contract(hermetic_contract()):
+        for key in ("hermetic_filesystem_contract", "hermetic_environment_contract"):
+            checks[key] = {"status": "verified", "scope": "static_contract_only",
+                           "evidence": "project_contract", "reason": None}
+    checks["process_ownership"] = {"status": "blocked", "scope": "synthetic_supervision",
+        "evidence": "separate_launcher_session", "reason": "launcher_pid_may_be_unreported_during_blocked_popen"}
+    checks["process_isolation"] = checks["process_ownership"].copy()
+    checks["installed_cli_schema_validity"]["reason"] = "version_matched_authoritative_schema_unavailable"
+    checks["model_identifier_compatibility"]["reason"] = "cli_variant_interpretation_not_verified"
+    checks["configuration_inheritance"]["reason"] = "effective_configuration_not_inspected"
+    for key in ("request_accounting", "cost_enforcement", "authentication_isolation", "durable_operator_approval"):
+        checks[key] = {"status": "blocked", "scope": "live_worker", "evidence": "none",
+                       "reason": "live_control_not_established"}
     contract_blockers = _offline_cli_contract()
     blockers.extend(contract_blockers)
     # Help text, even when safely obtained, does not prove effective behavior.
@@ -142,7 +153,6 @@ def worker_preflight() -> dict[str, Any]:
     checks["tool_permission_verification"] = _status("unverified")
     checks["mcp_plugin_hook_isolation"] = _status("unverified")
     checks["filesystem_execution_prerequisites"] = _status("unverified")
-    checks["process_isolation"] = _status("unverified")
     checks["synthetic_ipc_integrity"] = _status("unverified")
     checks["real_provider_transport_readiness"] = _status("blocked")
     checks["real_provider_authentication"] = _status("blocked")
@@ -152,6 +162,39 @@ def worker_preflight() -> dict[str, Any]:
     checks["stop_recovery_readiness"] = _status("unverified")
     checks["first_run_plugin_behavior"] = _status("blocked")
 
+    reasons = {
+        "opencode_executable_identity": "local_hash_is_not_a_trusted_identity_pin",
+        "opencode_version_compatibility": "historical_version_not_currently_verified",
+        "opencode_trusted_provenance": "no_independent_artifact_attestation",
+        "effective_configuration_inheritance": "configuration_layers_not_inspected",
+        "durable_authorization_ledger": "offline_ledger_is_not_a_trusted_live_approval_service",
+        "offline_cli_compatibility": "version_matched_cli_contract_not_established",
+        "tool_permission_verification": "effective_agent_permissions_not_observed",
+        "mcp_plugin_hook_isolation": "runtime_discovery_and_inheritance_not_observed",
+        "filesystem_execution_prerequisites": "real_executable_mounts_and_dependencies_not_tested",
+        "synthetic_ipc_integrity": "current_preflight_does_not_run_synthetic_ipc",
+        "real_provider_transport_readiness": "synthetic_ipc_is_not_provider_https_transport",
+        "real_provider_authentication": "scoped_provider_authentication_not_established",
+        "one_use_human_authorization": "trusted_live_operator_approval_not_established",
+        "cost_and_quota_enforcement": "provider_usage_and_hard_cost_controls_not_established",
+        "stop_recovery_readiness": "real_worker_stop_and_recovery_not_tested",
+        "first_run_plugin_behavior": "first_run_plugin_initialization_not_observed",
+        "effective_runtime_permissions": "actual_agent_permission_merging_not_observed",
+        "request_accounting": "provider_requests_not_counted_or_enforced",
+        "cost_enforcement": "provider_cost_control_not_implemented",
+        "authentication_isolation": "credential_boundary_not_verified",
+        "durable_operator_approval": "trusted_operator_issuance_and_consumption_not_verified",
+    }
+    for key, item in checks.items():
+        if item["status"] != "verified" and key in reasons:
+            item["reason"] = reasons[key]
+        if item["status"] == "verified" and item["evidence"] == "none":
+            item["evidence"] = "local_static_inspection"
+        elif item["status"] == "unverified" and item["reason"] == "not_established":
+            item["reason"] = key + "_not_established"
+        elif item["status"] == "blocked" and item["reason"] == "not_established":
+            item["reason"] = key + "_blocked"
+    blockers.append("launcher_ownership_unverified")
     return {
         "status": "blocked",
         "runtime_allowed": False,

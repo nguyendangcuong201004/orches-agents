@@ -12,12 +12,13 @@ from orches_controller.runtime import worker_preflight, worker_runtime
 
 
 def _spec_mapping():
+    managed = json.loads(worker_runtime.MANAGED_CONFIG.read_text(encoding="utf-8"))
     return {
         "task_manifest_sha256": "a" * 64,
         "workspace_revision": "b" * 40,
         "workspace_identity": "/tmp/disposable",
-        "worker_executable_identity": "opencode:sha256",
-        "managed_config_sha256": "c" * 64,
+        "worker_executable_identity": str(worker_runtime.OPENCODE_EXECUTABLE) + ":" + "f" * 64,
+        "managed_config_sha256": worker_runtime.digest(managed),
         "model": worker_runtime.WORKER_MODEL,
         "reasoning_variant": worker_runtime.WORKER_VARIANT,
         "network_policy_digest": "d" * 64,
@@ -71,7 +72,8 @@ class WorkerRuntimeSpecTests(unittest.TestCase):
     def test_command_builder_pins_model_and_agent_without_executing(self):
         spec = worker_runtime.WorkerRuntimeSpec.from_mapping(_spec_mapping())
         argv = worker_runtime.build_worker_command(
-            spec, workspace="/tmp/disposable", message="synthetic task")
+            spec, workspace="/tmp/disposable", message="synthetic task",
+            expected_spec=spec, managed_config=json.loads(worker_runtime.MANAGED_CONFIG.read_text()))
         self.assertEqual(argv[0], str(worker_runtime.OPENCODE_EXECUTABLE))
         self.assertIn("run", argv)
         self.assertIn(spec.model, argv)
@@ -81,7 +83,8 @@ class WorkerRuntimeSpecTests(unittest.TestCase):
         spec = worker_runtime.WorkerRuntimeSpec.from_mapping(_spec_mapping())
         with self.assertRaises(ValueError):
             worker_runtime.build_worker_command(
-                spec, workspace="/other/workspace", message="synthetic task")
+                spec, workspace="/other/workspace", message="synthetic task",
+                expected_spec=spec, managed_config=json.loads(worker_runtime.MANAGED_CONFIG.read_text()))
 
 
 class AuthorizationTests(unittest.TestCase):
@@ -94,7 +97,8 @@ class AuthorizationTests(unittest.TestCase):
             "task_manifest_sha256": "a" * 64,
             "workspace_revision": "b" * 40,
             "runtime_policy_digest": "e" * 64,
-            "executable_config_digest": "opencode:sha256:" + "c" * 64,
+            "executable_config_digest": (_spec_mapping()["worker_executable_identity"] + ":" +
+                                         _spec_mapping()["managed_config_sha256"]),
             "model": worker_runtime.WORKER_MODEL,
             "reasoning_variant": worker_runtime.WORKER_VARIANT,
             "max_execution_duration_seconds": 300,

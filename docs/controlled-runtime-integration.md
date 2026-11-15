@@ -250,3 +250,56 @@ an untrusted caller. It is not connected to live execution and is not an
 approval service. Database ownership, trusted issuance, independently verified
 policy binding and recovery need review. Provider-request counting and enforced
 termination are absent; a single CLI invocation can make multiple requests.
+
+## TASK 07B.7 — Offline Worker contract
+
+This task did not execute OpenCode, inspect personal AI configuration, or
+make provider requests. The configured model string is
+`opencode/deepseek-v4.1-flash-free#max`, with intended variant `max`. Its
+presence is verified as project policy; whether the installed CLI accepts or
+interprets `#max`, whether the provider advertises it, whether this operator
+can access it, and whether any use is free are **not verified**. No fallback
+is authorized.
+
+| Evidence or requirement | Status and scope |
+| --- | --- |
+| Managed project policy | Verified statically: exact proposed keys, model and permission intent; duplicate keys and substitutions rejected |
+| Installed CLI schema | Unverified: no independently identifiable version-matched authoritative schema was found in the project |
+| Effective agent permissions | Unverified; a project-owned validator is not evidence of OpenCode enforcement |
+| Filesystem and environment | Concrete future contract specified; actual OpenCode isolation and dependency mounts unverified |
+| Process ownership | Blocked: a separate-session namespace launcher may exist before `Popen` returns its PID |
+| Real provider transport, credentials, cost and approval | Blocked or unverified; synthetic IPC is not an HTTPS provider adapter |
+
+The top-level `model`, `agent: build`, `permission.edit`, `permission.write`,
+`permission.bash`, `permission.task`, and `permission.webfetch` are **proposed
+fields**, not verified version-2.3.0 schema. Their application to the effective
+agent is unknown. Whether `#max` belongs in a selector or uses a separate
+variant setting is unknown. There is no evidence here that an empty `mcp`
+object clears inherited servers, that an empty plugin list disables discovery,
+or that project instructions, inherited layers or CLI flags cannot alter
+security settings. Historical help and version observations are not current
+schema or effective-configuration proof.
+
+The offline command builder compares its proposed task, workspace, executable,
+configuration, model, policy and budget bindings with a caller-supplied expected
+specification. That expected specification must itself be independently
+trusted. The emitted argv is an unexecuted sketch: its exact `run` and
+`--standalone` combination has not been verified against the installed CLI.
+The builder does not set a working directory or enforce permissions, process
+ownership, network policy, request counts, cost, or approval.
+
+The proposed hermetic contract is defined in
+`src/orches_controller/runtime/worker_contract.py`: disposable HOME and XDG
+directories, private temporary storage, one approved workspace mount, pinned
+read-only executable and reviewed dependency mounts, read-only managed config,
+private network namespace, fixed approved IPC, explicitly allowlisted file
+descriptors and environment, no inherited plugins/MCP/hooks, scoped
+operator-provisioned credentials, and independently verified descendant
+supervision. It excludes personal OpenCode and Codex configuration, personal
+credential stores, SSH and GnuPG homes, unrelated repositories, host CAO
+sockets, and unrestricted internet. Validating this specification does not
+create or verify any of those boundaries.
+
+Real OpenCode execution remains blocked; `runtime_allowed` is false and
+`actual_model_calls` is zero. The synthetic supervisor must not be treated as
+proof that arbitrary OpenCode descendants can be terminated.
