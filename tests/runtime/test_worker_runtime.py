@@ -25,7 +25,7 @@ def _spec_mapping():
         "authentication_scope": "synthetic",
         "execution_timeout_seconds": 300,
         "request_budget": 1,
-        "git_operations": ["read", "commit"],
+        "git_operations": ["read"],
     }
 
 
@@ -56,7 +56,7 @@ class WorkerRuntimeSpecTests(unittest.TestCase):
             worker_runtime.WorkerRuntimeSpec.from_mapping(value).validate()
 
     def test_git_push_and_merge_rejected(self):
-        for operation in ("push", "merge"):
+        for operation in ("commit", "push", "merge"):
             with self.subTest(operation=operation):
                 value = _spec_mapping()
                 value["git_operations"] = [operation]

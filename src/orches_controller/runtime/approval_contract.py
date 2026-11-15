@@ -42,6 +42,10 @@ class ApprovalRequest:
     retry_policy: str
     fallback_policy: str
     expires_at: int
+    schema_version: int = 1
+    network_policy_digest: str | None = None
+    authentication_scope: str | None = None
+    git_operations: tuple[str, ...] | None = None
 
     @classmethod
     def from_json(cls, text: str) -> ApprovalRequest:
@@ -50,16 +54,33 @@ class ApprovalRequest:
                              parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")))
         except (TypeError, ValueError, RecursionError) as exc:
             raise ValueError("invalid request JSON") from exc
-        if not isinstance(obj, dict) or set(obj) != {f.name for f in fields(cls)}:
+        new_fields = {"schema_version", "network_policy_digest", "authentication_scope", "git_operations"}
+        legacy_fields = {f.name for f in fields(cls)} - new_fields
+        if not isinstance(obj, dict) or set(obj) not in (legacy_fields, legacy_fields | new_fields):
             raise ValueError("request fields mismatch")
         if not isinstance(obj["tool_permissions"], list):
             raise ValueError("invalid permissions")
         obj["tool_permissions"] = tuple(obj["tool_permissions"])
+        if obj.get("git_operations") is not None:
+            if not isinstance(obj["git_operations"], list):
+                raise ValueError("invalid git operations")
+            obj["git_operations"] = tuple(obj["git_operations"])
         result = cls(**obj)
         result.validate()
         return result
 
     def validate(self) -> None:
+        if type(self.schema_version) is not int or self.schema_version not in (1, 2):
+            raise ValueError("invalid request version")
+        if self.schema_version == 1:
+            if any(v is not None for v in (self.network_policy_digest, self.authentication_scope, self.git_operations)):
+                raise ValueError("invalid legacy request")
+        elif (not isinstance(self.network_policy_digest, str)
+              or not re.fullmatch(r"[0-9a-f]{64}", self.network_policy_digest)
+              or not isinstance(self.authentication_scope, str)
+              or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", self.authentication_scope)
+              or self.git_operations != ("read",)):
+            raise ValueError("invalid version 2 security binding")
         for name in ("request_id", "task_id"):
             if not isinstance(getattr(self, name), str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", getattr(self, name)):
                 raise ValueError("invalid identifier")
@@ -87,7 +108,11 @@ class ApprovalRequest:
 
     def canonical(self) -> str:
         self.validate()
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        data = asdict(self)
+        if self.schema_version == 1:
+            for field in ("schema_version", "network_policy_digest", "authentication_scope", "git_operations"):
+                del data[field]
+        return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 @dataclass(frozen=True)

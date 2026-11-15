@@ -168,7 +168,7 @@ timestamps, for audit ordering. No trusted time source has been established.
 
 ## Binding review and prerequisites
 
-`ApprovalRequest` explicitly binds the manifest, workspace path/revision,
+Version 1 of `ApprovalRequest` binds the manifest, workspace path/revision,
 runtime policy and contract digests, executable path/digest, managed config
 digest, provider, model, variant, requested tools, duration, request count,
 retry/fallback and expiry. It does **not** explicitly bind the
@@ -177,16 +177,19 @@ operations. A general runtime-policy digest is not proof it includes those
 values: a future versioned contract must bind and independently verify them,
 or bind a canonical execution-spec digest containing them. No automatic
 mapping between the two existing types or independent measurement is
-implemented. Paths and Git revision strings alone also do not prove filesystem
+implemented at the time of this ADR. TASK 07B.12 adds explicit fields in version
+2 and fixture reconciliation; version 1 is not accepted by that workflow.
+Paths and Git revision strings alone also do not prove filesystem
 identity, clean workspace content or executable identity at launch; protect
 measurement-to-use against substitution. Current authorization envelope lacks
 key ID, algorithm and protected policy version.
 
-`worker_runtime.GIT_OPERATIONS` currently includes `commit`; repository
+At the time of this ADR, `worker_runtime.GIT_OPERATIONS` included `commit`; repository
 instructions prohibit agent commits unless specifically requested by the
 operator. Do not treat that tuple as permission to commit. Resolve and
 explicitly bind the effective per-task Git policy before any live execution;
-this ADR changes no Git permission.
+this ADR changed no Git permission. TASK 07B.12 subsequently made the default
+Worker specification read-only.
 
 Deployment additionally requires demonstrated operator authentication, UID
 and IPC isolation, protected keys and trust policy, anchor and trusted clock,

@@ -83,7 +83,7 @@ class CommandBindingTests(unittest.TestCase):
             managed_config_sha256=worker_runtime.digest(self.config),
             model=worker_runtime.WORKER_MODEL, reasoning_variant=worker_runtime.WORKER_VARIANT,
             network_policy_digest="d" * 64, authentication_scope="synthetic",
-            execution_timeout_seconds=300, request_budget=1, git_operations=("read", "commit"))
+            execution_timeout_seconds=300, request_budget=1, git_operations=("read",))
 
     def command(self, spec, **overrides):
         args = {"workspace": "/synthetic/workspace", "message": "synthetic",

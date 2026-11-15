@@ -16,7 +16,7 @@ MANAGED_CONFIG = Path(__file__).resolve().parents[3] / "config" / "opencode-work
 OPENCODE_EXECUTABLE = Path("/home/cuong/.opencode/bin/opencode")
 DEFAULT_TIMEOUT_SECONDS = 300
 DEFAULT_REQUEST_BUDGET = 1
-GIT_OPERATIONS = ("read", "commit")
+GIT_OPERATIONS = ("read",)
 
 
 def digest(value: Any) -> str:

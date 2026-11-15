@@ -17,6 +17,7 @@ from .worker_runtime import (
     OPENCODE_EXECUTABLE,
     WORKER_MODEL,
     WORKER_VARIANT,
+    GIT_OPERATIONS,
     WorkerRuntimeSpec,
     digest,
 )
@@ -278,7 +279,7 @@ def build_worker_spec(
     return spec
 
 
-GIT_OPERATIONS_SPEC = ("read", "commit")
+GIT_OPERATIONS_SPEC = GIT_OPERATIONS
 
 
 __all__ = [

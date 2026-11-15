@@ -38,6 +38,28 @@ need a new authorization. The project model and variant remain pinned, retries
 and fallback are `none`, and the fixture budget is one request. No credentials
 belong in the request.
 
+TASK 07B.12 adds version 2 of this same request as the canonical offline
+execution intent: it explicitly includes `network_policy_digest`,
+`authentication_scope` and `git_operations`, in addition to the fields
+above. Version 1 retains its original canonical encoding for historical
+fixture compatibility, but cannot pass version 2 reconciliation; omitted
+security fields are never inferred. The request digest covers the version.
+Default Git operations are now exactly `("read",)`: commit, push and merge
+are not granted. This is declarative policy, not a sandbox for a shell.
+
+`runtime/offline_workflow.py` validates a synthetic Planner's manifest with
+the existing controller, compares its digest, workspace, policy, runtime
+contract and tool grants to the v2 intent, and reconciles the intent with
+`WorkerRuntimeSpec` including executable/configuration, network, authentication,
+Git and budget bindings. It evaluates a synthetic HMAC authorization and
+fixed Worker output, then uses the existing fixed synthetic Reviewer verdict
+validator together with task, manifest, revision, output and version bindings.
+The existing Reviewer validates only its pinned pilot fixture, not arbitrary
+reviews. The result distinguishes fixture failures and blocked runtime
+prerequisites. It performs no agent work and its `passed` status proves
+contract consistency for fixture data only; it is not an independent review,
+operator approval, provider accounting, or a security boundary.
+
 `OperatorAuthorization` separately contains an authorization ID, claimed
 operator identity, request digest and signature. `ConsumptionRecord` records
 an authorization ID and state. The fixture verifier accepts a caller-supplied
