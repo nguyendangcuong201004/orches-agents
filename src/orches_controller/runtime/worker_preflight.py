@@ -47,6 +47,9 @@ CHECKS = (
     "model_identifier_compatibility", "hermetic_filesystem_contract",
     "hermetic_environment_contract", "process_ownership", "request_accounting",
     "cost_enforcement", "authentication_isolation", "durable_operator_approval",
+    "synthetic_evaluation_ownership", "namespace_launcher_ownership",
+    "synthetic_descendant_termination", "process_group_escape_prevention",
+    "real_opencode_supervision",
 )
 
 
@@ -138,6 +141,15 @@ def worker_preflight() -> dict[str, Any]:
     checks["process_ownership"] = {"status": "blocked", "scope": "synthetic_supervision",
         "evidence": "separate_launcher_session", "reason": "launcher_pid_may_be_unreported_during_blocked_popen"}
     checks["process_isolation"] = checks["process_ownership"].copy()
+    for key, status, reason in (
+        ("synthetic_evaluation_ownership", "unverified", "current_preflight_does_not_run_supervision_test"),
+        ("namespace_launcher_ownership", "blocked", "launcher_pid_may_be_unreported_during_blocked_popen"),
+        ("synthetic_descendant_termination", "blocked", "direct_child_exit_does_not_prove_descendant_exit"),
+        ("process_group_escape_prevention", "blocked", "descendants_can_create_a_separate_session"),
+        ("real_opencode_supervision", "blocked", "untrusted_process_tree_supervision_not_established"),
+    ):
+        checks[key] = {"status": status, "scope": "offline_readiness",
+                       "evidence": "none", "reason": reason}
     checks["installed_cli_schema_validity"]["reason"] = "version_matched_authoritative_schema_unavailable"
     checks["model_identifier_compatibility"]["reason"] = "cli_variant_interpretation_not_verified"
     checks["configuration_inheritance"]["reason"] = "effective_configuration_not_inspected"

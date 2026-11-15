@@ -303,3 +303,40 @@ create or verify any of those boundaries.
 Real OpenCode execution remains blocked; `runtime_allowed` is false and
 `actual_model_calls` is zero. The synthetic supervisor must not be treated as
 proof that arbitrary OpenCode descendants can be terminated.
+
+## TASK 07B.8 — Supervision investigation (partial)
+
+The separate-session launcher race is reproduced using a real `unshare --fork`
+launcher and a sleeping synthetic namespace child. A test-only witness reports
+the launcher's host PID before the evaluation's delayed launch wrapper returns.
+The existing outer deadline stops the evaluation, but the launcher remains in
+its own session and process group; the test explicitly terminates that group.
+The witness is not part of the production supervisor and does not fix the race.
+
+In a separate real namespace experiment, when `unshare` inherits its parent's
+group, the host-observed evaluation, launcher and namespace child have distinct
+PIDs, launcher PPID equal to evaluation PID, and child PPID equal to launcher
+PID. All three have the evaluation PID as PGID and SID. This establishes
+inheritance for that cooperative fixture on this host, not for arbitrary
+descendants. A separate synthetic child using `setsid()` enters another PGID
+and SID, demonstrating the escape. The existing signal-escalation test also
+confirms that a separate unrelated process remains alive.
+
+No process-ownership fix has been deployed. Simply removing
+`start_new_session=True` would invalidate the inner cleanup's assumption that
+the launcher's PID identifies a separate group, and could not contain a
+detaching descendant. `_stop_evaluation()` also stops looking as soon as the
+direct child exits; it does not prove remaining group members are gone. The
+controller's `os.fork()` after other threads may exist is another unresolved
+startup risk. A fresh interpreter and an independently owned, non-escapable
+process container should be reviewed alongside group lifetime and PID-reuse
+protection, descendant cleanup, evidence persistence, and bounded reaping.
+The cgroup v2 mount at `/sys/fs/cgroup/unified` is not writable by the current
+user; no delegated cgroup was established or system setting changed. A
+properly delegated cgroup is a candidate alternative, not a verified fix.
+
+Deadlines and cleanup grace cannot guarantee an absolute wall-clock bound for
+uninterruptible kernel operations, including synchronous process creation.
+Forced termination also cannot supply the inner process's cleanup evidence.
+Synthetic launcher ownership and untrusted OpenCode supervision remain blocked;
+normal synthetic namespace acceptance is not proof of adversarial containment.

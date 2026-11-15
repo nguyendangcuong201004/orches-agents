@@ -216,6 +216,45 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
             os.close(entered_read)
             os.close(entered_write)
 
+    def test_real_launcher_exists_before_pid_publication(self):
+        """Reproduce the current ownership gap, not a containment success."""
+        witness_read, witness_write = os.pipe()
+        original = network_smoke.subprocess.Popen
+        launcher_pid = None
+        def delayed_publication(*args, **kwargs):
+            proc = original(
+                ["/usr/bin/unshare", "--user", "--map-root-user", "--mount", "--net",
+                 "--pid", "--fork", "--kill-child=KILL", sys.executable, "-c",
+                 "import time; time.sleep(30)"],
+                **kwargs,
+            )
+            # This test-only witness is independent of the evaluation's
+            # Popen return; the production supervisor has no such witness.
+            os.write(witness_write, (str(proc.pid) + "\n").encode())
+            time.sleep(5)
+            return proc
+        try:
+            with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0.5), \
+                 patch.object(network_smoke.subprocess, "Popen", side_effect=delayed_publication):
+                result = network_smoke.network_smoke(self.name)
+            launcher_pid = int(os.read(witness_read, 64))
+            self.assertEqual(result["status"], "timeout")
+            self.assertEqual(result["supervision"]["evaluation_process_stopped"], "verified")
+            self.assertEqual(result["supervision"]["namespace_descendants"], "unverified")
+            # The launcher has not been reaped, and remains its own group/session.
+            self.assertEqual(os.getpgid(launcher_pid), launcher_pid)
+            self.assertEqual(os.getsid(launcher_pid), launcher_pid)
+            self.assertNotEqual(launcher_pid, result["supervision"]["evaluation_pid"])
+        finally:
+            if launcher_pid is not None:
+                try:
+                    if os.getpgid(launcher_pid) == launcher_pid and os.getsid(launcher_pid) == launcher_pid:
+                        os.killpg(launcher_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            os.close(witness_read)
+            os.close(witness_write)
+
     def test_unverified_supervisor_stop_cannot_pass(self):
         original = network_smoke._stop_evaluation
         def stop_without_verification(pid, ready, deadline):
@@ -343,6 +382,58 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
 
 
 class SupervisorTerminationTests(unittest.TestCase):
+    @unittest.skipUnless(NAMESPACE_AVAILABLE, "Linux unprivileged namespaces unavailable")
+    def test_unshare_fork_inherits_group_without_new_session(self):
+        # The temporary evaluation owns a session. It observes both host PIDs
+        # while the real namespace child is alive, then reaps its launcher.
+        program = r'''
+import json, os, subprocess, sys, time
+def ppid(pid):
+    with open("/proc/%d/status" % pid) as f:
+        return int(next(line.split()[1] for line in f if line.startswith("PPid:")))
+p = subprocess.Popen(
+    ["/usr/bin/unshare", "--user", "--map-root-user", "--mount", "--net",
+     "--pid", "--fork", "--kill-child=KILL", sys.executable, "-u", "-c",
+     "import time; print('ready', flush=True); time.sleep(5)"],
+    stdout=subprocess.PIPE, text=True)
+try:
+    assert p.stdout.readline().strip() == "ready"
+    with open("/proc/%d/task/%d/children" % (p.pid, p.pid)) as f:
+        child = int(f.read().strip())
+    print(json.dumps({"evaluation": [os.getpid(), os.getpgid(0), os.getsid(0)],
+                      "launcher": [p.pid, os.getpgid(p.pid), os.getsid(p.pid)],
+                      "child": [child, os.getpgid(child), os.getsid(child)],
+                      "launcher_parent": ppid(p.pid), "child_parent": ppid(child)}))
+finally:
+    p.kill()
+    p.wait(timeout=3)
+'''
+        result = subprocess.run([sys.executable, "-c", program], start_new_session=True,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ids = json.loads(result.stdout)
+        evaluation, launcher, child = ids["evaluation"], ids["launcher"], ids["child"]
+        self.assertEqual(evaluation[0], evaluation[1])
+        self.assertEqual(evaluation[0], evaluation[2])
+        self.assertEqual(launcher[1:], evaluation[1:])
+        self.assertEqual(child[1:], evaluation[1:])
+        self.assertEqual(len({evaluation[0], launcher[0], child[0]}), 3)
+        self.assertEqual(ids["launcher_parent"], evaluation[0])
+        self.assertEqual(ids["child_parent"], launcher[0])
+
+    def test_new_session_escapes_inherited_group(self):
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            start_new_session=True,
+        )
+        try:
+            self.assertEqual(os.getpgid(proc.pid), proc.pid)
+            self.assertEqual(os.getsid(proc.pid), proc.pid)
+            self.assertNotEqual(os.getpgrp(), proc.pid)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=2)
+
     def test_owned_child_ignores_term_then_is_killed(self):
         read_fd, write_fd = os.pipe()
         pid = os.fork()
