@@ -5,6 +5,7 @@ import json
 import os
 import errno
 import signal
+import select
 import socket
 import subprocess
 import threading
@@ -109,7 +110,7 @@ class _ListenerThread(threading.Thread):
         self.sock.close()
 
 
-def network_smoke(name: str) -> dict[str, Any]:
+def _network_smoke_inner(name: str, evaluation_deadline: float) -> dict[str, Any]:
     report = _result("blocked")
     # Preconditions: layout valid + namespace tool available.
     try:
@@ -126,7 +127,6 @@ def network_smoke(name: str) -> dict[str, Any]:
         report["checks"]["namespace_support"] = "blocked"
         return report
 
-    evaluation_deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
     def check_deadline() -> None:
         if time.monotonic() >= evaluation_deadline:
             raise TimeoutError("evaluation deadline")
@@ -199,6 +199,8 @@ def network_smoke(name: str) -> dict[str, Any]:
             text=True, env=HOST_ENV, cwd=str(directory), close_fds=True,
             pass_fds=tuple(fd_numbers), start_new_session=True,
         )
+        report["namespace_launcher_pid"] = proc.pid
+        report["namespace_launcher_pgid"] = proc.pid
         check_deadline()
         for _, child_end in pairs:
             child_end.close()
@@ -370,13 +372,175 @@ def network_smoke(name: str) -> dict[str, Any]:
             report["status"] = "cleanup_failed"
             report["blockers"].append("process_cleanup")
             report["blockers"].extend(sorted(set(cleanup_reasons)))
+
+
+def _child_exited(pid: int) -> bool:
+    """Observe an unreaped direct child without releasing its PID."""
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+def _stop_evaluation(pid: int, group_ready: bool, deadline: float) -> tuple[bool, list[str]]:
+    """Signal only our unreaped direct child and its verified initial group."""
+    attempts: list[str] = []
+    for sig, name in ((signal.SIGTERM, "term"), (signal.SIGKILL, "kill")):
+        if time.monotonic() >= deadline or _child_exited(pid):
+            break
         try:
-            with (directory / "logs/network-smoke.json").open("x", encoding="utf-8") as stream:
-                stream.write(json.dumps(report, sort_keys=True) + "\n")
+            if group_ready and os.getpgid(pid) == pid:
+                os.killpg(pid, sig)
+            else:
+                os.kill(pid, sig)
+            attempts.append(name)
+        except ProcessLookupError:
+            break
         except OSError:
-            report["blockers"].append("sanitized_report_write_failed")
-            if report["status"] != "cleanup_failed":
-                report["status"] = "blocked"
+            attempts.append(name + "_failed")
+        until = min(deadline, time.monotonic() + (0.25 if sig == signal.SIGTERM else 0.5))
+        while time.monotonic() < until and not _child_exited(pid):
+            time.sleep(min(0.01, max(0, until - time.monotonic())))
+    return _child_exited(pid), attempts
+
+
+def network_smoke(name: str) -> dict[str, Any]:
+    """Run the synthetic evaluation in a separately supervised Linux process.
+
+    A direct child remains unreaped until all signals have been sent, preventing
+    its PID from being recycled while it is used as a signal target. The
+    namespace launcher creates another session: forced cleanup of that session
+    is not independently verified if its PID was never returned by Popen.
+    """
+    deadline = time.monotonic() + HOST_TIMEOUT_SECONDS
+    read_fd, write_fd = os.pipe()
+    try:
+        pid = os.fork()
+    except OSError:
+        os.close(read_fd)
+        os.close(write_fd)
+        report = _result("blocked")
+        report["blockers"] = ["evaluation_process_start_failed"]
+        return report
+    if pid == 0:
+        os.close(read_fd)
+        try:
+            os.setsid()
+            os.write(write_fd, (json.dumps({"ready": os.getpid()}) + "\n").encode())
+            report = _network_smoke_inner(name, deadline)
+            payload = (json.dumps({"report": report}) + "\n").encode()
+            if len(payload) <= 65536:
+                while payload:
+                    payload = payload[os.write(write_fd, payload):]
+        except BaseException:
+            pass
+        finally:
+            os.close(write_fd)
+            os._exit(0)
+
+    os.close(write_fd)
+    os.set_blocking(read_fd, False)
+    data = bytearray()
+    ready = False
+    timed_out = False
+    attempts: list[str] = []
+    stopped = False
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            readable, _, _ = select.select([read_fd], [], [], remaining)
+            if not readable:
+                timed_out = True
+                break
+            chunk = os.read(read_fd, 65536)
+            if not chunk:
+                break
+            data.extend(chunk)
+            if len(data) > 65536:
+                break
+            if b"\n" in data:
+                try:
+                    ready = json.loads(data.split(b"\n", 1)[0]) == {"ready": pid}
+                except (ValueError, UnicodeError):
+                    break
+        cleanup_deadline = time.monotonic() + CLEANUP_GRACE_SECONDS
+        if not timed_out:
+            while time.monotonic() < cleanup_deadline and not _child_exited(pid):
+                time.sleep(min(0.01, max(0, cleanup_deadline - time.monotonic())))
+        if not _child_exited(pid):
+            stopped, attempts = _stop_evaluation(pid, ready, cleanup_deadline)
+        else:
+            stopped = True
+    except BaseException:
+        stopped, _ = _stop_evaluation(pid, ready, time.monotonic() + CLEANUP_GRACE_SECONDS)
+        if stopped:
+            os.waitpid(pid, 0)
+        raise
+    finally:
+        os.close(read_fd)
+    if stopped:
+        os.waitpid(pid, 0)
+    report = _result("timeout" if timed_out else "blocked")
+    report["blockers"] = ["network_test_host_timeout" if timed_out else "evaluation_report_unavailable"]
+    if not timed_out and stopped and len(data) <= 65536:
+        try:
+            lines = data.splitlines()
+            parsed = json.loads(lines[1])
+            if ready and isinstance(parsed.get("report"), dict):
+                report = parsed["report"]
+        except (ValueError, IndexError, AttributeError, UnicodeError):
+            pass
+    report["supervision"] = {
+        "controller_pid": os.getpid(), "evaluation_pid": pid,
+        "evaluation_group_established": ready,
+        "evaluation_process_stopped": "verified" if stopped else "unverified",
+        "termination_attempts": attempts,
+        "namespace_descendants": ("unverified" if attempts or timed_out
+                                  else "verified" if report.get("status") == "passed"
+                                  and report.get("namespace_launcher_pid") is not None
+                                  else "unverified"),
+    }
+    if not stopped:
+        report["status"] = "cleanup_failed"
+        report["blockers"].append("evaluation_process_not_stopped")
+    if timed_out:
+        report["candidate_started"] = None
+        report["cleanup"] = "unverified"
+        report["checks"]["process_cleanup"] = "unverified"
+        report["blockers"].append("namespace_descendants_unverified")
+    evidence = report.get("evidence") or {}
+    details = evidence.get("cleanup", {})
+    def state(key: str) -> str:
+        value = details.get(key)
+        return "verified" if value is True else "failed" if value is False else "unverified"
+    report["cleanup_states"] = {
+        "evaluation_process": "verified" if stopped else "unverified",
+        "namespace_launcher": ("verified" if report["supervision"]["namespace_descendants"] == "verified"
+                               else "unverified"),
+        "child_process_group": state("process_group_gone"),
+        "ipc_threads": state("ipc_thread_stopped"),
+        "listener_threads": state("listener_threads_stopped"),
+        "socketpairs": state("socketpair_endpoints_closed"),
+        "listener_sockets": state("listener_sockets_closed"),
+        "temporary_resources": state("sandbox_root_removed"),
+        "evidence_persistence": "verified",
+    }
+    if report["status"] == "passed" and (attempts or
+            any(value != "verified" for value in report["cleanup_states"].values())):
+        report["status"] = "cleanup_failed"
+        report["cleanup"] = "unverified"
+        report["blockers"].append("supervision_cleanup_unverified")
+    try:
+        directory = layout._root_path(name)
+        with (directory / "logs/network-smoke.json").open("x", encoding="utf-8") as stream:
+            stream.write(json.dumps(report, sort_keys=True) + "\n")
+    except (OSError, ValueError):
+        report["cleanup_states"]["evidence_persistence"] = "failed"
+        report["blockers"].append("sanitized_report_write_failed")
+        if report["status"] not in ("cleanup_failed", "timeout"):
+            report["status"] = "blocked"
+    return report
+
 
 
 # expose child path for tests

@@ -5,6 +5,7 @@ import hashlib
 import errno
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -43,6 +44,8 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
         self.assertEqual(result["actual_model_calls"], 0)
         self.assertEqual(result["candidate_started"], False)
         self.assertEqual(result["cleanup"], "verified")
+        self.assertEqual(result["supervision"]["termination_attempts"], [])
+        self.assertTrue(all(state == "verified" for state in result["cleanup_states"].values()))
         required = (
             "namespace_support", "network_namespace", "loopback_only",
             "egress_blocked", "direct_host_connect_denial", "descriptor_isolation",
@@ -62,13 +65,13 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
 
     def test_cleanup_failure_cannot_pass(self):
         with patch.object(network_smoke, "_ports_closed", return_value=False):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertEqual(result["checks"]["process_cleanup"], "blocked")
 
     def test_surviving_process_group_blocks_success(self):
         with patch.object(network_smoke, "_process_group_gone", return_value=False):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertFalse(result["evidence"]["cleanup"]["process_group_gone"])
 
@@ -95,7 +98,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
                     created.append(sock)
                     return sock
                 with patch.object(network_smoke.network, "synthetic_listener", side_effect=bind):
-                    result = network_smoke.network_smoke(self.name)
+                    result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
                 self.assertNotEqual(result["status"], "passed")
                 self.assertTrue(all(sock.fileno() == -1 for sock in created))
                 # Each smoke persists once; use a fresh evaluation for the next case.
@@ -104,7 +107,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
 
     def test_socketpair_failure_releases_listeners_and_root(self):
         with patch.object(network_smoke.socket, "socketpair", side_effect=OSError("injected")):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertNotEqual(result["status"], "passed")
         self.assertTrue(result["evidence"]["cleanup"]["listener_sockets_closed"])
         self.assertTrue(result["evidence"]["cleanup"]["listener_threads_stopped"])
@@ -117,14 +120,14 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
                 raise RuntimeError("injected")
             return original(thread)
         with patch.object(network_smoke.threading.Thread, "start", start):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertNotEqual(result["status"], "passed")
         self.assertTrue(result["evidence"]["cleanup"]["socketpair_endpoints_closed"])
         self.assertTrue(result["evidence"]["cleanup"]["listener_threads_stopped"])
 
     def test_namespace_launch_failure_releases_resources(self):
         with patch.object(network_smoke.subprocess, "Popen", side_effect=OSError("injected")):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertNotEqual(result["status"], "passed")
         cleanup = result["evidence"]["cleanup"]
         for key in ("ipc_thread_stopped", "socketpair_endpoints_closed",
@@ -134,7 +137,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
     def test_expired_evaluation_deadline_prevents_child_launch(self):
         with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0), \
              patch.object(network_smoke.subprocess, "Popen") as launch:
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         launch.assert_not_called()
         self.assertEqual(result["status"], "timeout")
         self.assertTrue(result["evidence"]["cleanup"]["socketpair_endpoints_closed"])
@@ -142,13 +145,13 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
 
     def test_listener_thread_start_failure_releases_socket(self):
         with patch.object(network_smoke._ListenerThread, "start", side_effect=RuntimeError("injected")):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertNotEqual(result["status"], "passed")
         self.assertTrue(result["evidence"]["cleanup"]["listener_sockets_closed"])
 
     def test_listener_survival_diagnostic_blocks_success(self):
         with patch.object(network_smoke._ListenerThread, "is_alive", return_value=True):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertIn("listener_threads_stopped_unverified", result["blockers"])
 
@@ -159,7 +162,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
                 return True
             return original(thread)
         with patch.object(network_smoke.threading.Thread, "is_alive", alive):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertIn("ipc_thread_stopped_unverified", result["blockers"])
 
@@ -178,7 +181,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
             with patch.object(network_smoke, "CLEANUP_GRACE_SECONDS", 0.15), \
                  patch.object(network_smoke.threading.Thread, "start", start), \
                  patch.object(network_smoke.subprocess, "Popen", side_effect=OSError("injected")):
-                result = network_smoke.network_smoke(self.name)
+                result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
             self.assertEqual(result["status"], "cleanup_failed")
             self.assertFalse(result["evidence"]["cleanup"]["ipc_thread_stopped"])
             self.assertLess(time.monotonic() - before, 1.5)
@@ -190,17 +193,68 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
                 thread.join(timeout=2)
                 self.assertFalse(thread.is_alive())
 
-    def test_blocked_child_launch_is_not_preempted_by_deadline(self):
+    def test_blocked_child_launch_is_preempted_by_supervisor(self):
+        entered_read, entered_write = os.pipe()
+        os.set_blocking(entered_read, False)
         def slow_launch(*args, **kwargs):
-            time.sleep(0.2)
+            os.write(entered_write, b"x")
+            time.sleep(5)
             raise OSError("injected stalled launch")
         before = time.monotonic()
-        with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0.1), \
-             patch.object(network_smoke.subprocess, "Popen", side_effect=slow_launch):
+        try:
+            with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0.3), \
+                 patch.object(network_smoke.subprocess, "Popen", side_effect=slow_launch):
+                result = network_smoke.network_smoke(self.name)
+            self.assertEqual(os.read(entered_read, 1), b"x")
+            self.assertLess(time.monotonic() - before, 2)
+            self.assertEqual(result["status"], "timeout")
+            self.assertEqual(result["supervision"]["evaluation_process_stopped"], "verified")
+            self.assertIn("term", result["supervision"]["termination_attempts"])
+            self.assertEqual(result["supervision"]["namespace_descendants"], "unverified")
+            self.assertEqual(result["cleanup"], "unverified")
+        finally:
+            os.close(entered_read)
+            os.close(entered_write)
+
+    def test_unverified_supervisor_stop_cannot_pass(self):
+        original = network_smoke._stop_evaluation
+        def stop_without_verification(pid, ready, deadline):
+            original(pid, ready, deadline)
+            return False, ["injected_unverified"]
+        def slow_launch(*args, **kwargs):
+            time.sleep(5)
+        with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0.3), \
+             patch.object(network_smoke.subprocess, "Popen", side_effect=slow_launch), \
+             patch.object(network_smoke, "_stop_evaluation", side_effect=stop_without_verification):
             result = network_smoke.network_smoke(self.name)
-        self.assertGreaterEqual(time.monotonic() - before, 0.2)
-        self.assertNotEqual(result["status"], "passed")
-        self.assertEqual(result["cleanup"], "verified")
+        try:
+            self.assertEqual(result["status"], "cleanup_failed")
+            self.assertEqual(result["cleanup_states"]["evaluation_process"], "unverified")
+        finally:
+            os.waitpid(result["supervision"]["evaluation_pid"], 0)
+
+    def test_live_listener_survives_cleanup_grace(self):
+        release_read, release_write = os.pipe()
+        started_read, started_write = os.pipe()
+        os.set_blocking(started_read, False)
+        def run(listener):
+            os.write(started_write, b"x")
+            os.read(release_read, 1)
+        try:
+            before = time.monotonic()
+            with patch.object(network_smoke, "CLEANUP_GRACE_SECONDS", 0.2), \
+                 patch.object(network_smoke._ListenerThread, "run", run), \
+                 patch.object(network_smoke.subprocess, "Popen", side_effect=OSError("injected")):
+                result = network_smoke.network_smoke(self.name)
+            self.assertEqual(os.read(started_read, 1), b"x")
+            self.assertLess(time.monotonic() - before, 3)
+            self.assertEqual(result["status"], "cleanup_failed")
+            self.assertFalse(result["evidence"]["cleanup"]["listener_threads_stopped"])
+            self.assertEqual(result["supervision"]["evaluation_process_stopped"], "verified")
+        finally:
+            os.write(release_write, b"x")
+            for fd in (release_read, release_write, started_read, started_write):
+                os.close(fd)
 
     def test_listener_close_failure_blocks_success(self):
         original = network_smoke._ListenerThread.stop
@@ -208,7 +262,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
             original(listener)
             raise OSError("injected after actual close")
         with patch.object(network_smoke._ListenerThread, "stop", stop):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertIn("listener_socket_close_failed", result["blockers"])
 
@@ -220,7 +274,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
         with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0.3), \
              patch.object(network_smoke.subprocess, "Popen", side_effect=launch):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "timeout", result)
         self.assertTrue(result["evidence"]["cleanup"]["process_group_gone"])
         self.assertEqual(result["cleanup"], "verified")
@@ -242,7 +296,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
             with patch.object(network_smoke, "HOST_TIMEOUT_SECONDS", 0.3), \
                  patch.object(network_smoke.subprocess, "Popen", side_effect=launch), \
                  patch.object(network_smoke.os, "killpg", side_effect=kill_then_fail):
-                result = network_smoke.network_smoke(self.name)
+                result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
             self.assertEqual(result["status"], "cleanup_failed")
             self.assertIn("process_group_stop_failed", result["blockers"])
         finally:
@@ -262,7 +316,7 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
             parent, child = original(*args, **kwargs)
             return Endpoint(parent), child
         with patch.object(network_smoke.socket, "socketpair", side_effect=pair):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertIn("parent_socket_shutdown_failed", result["blockers"])
 
@@ -283,9 +337,61 @@ class NetworkSmokeIntegrationTests(unittest.TestCase):
             parent, child = original(*args, **kwargs)
             return parent, Endpoint(child)
         with patch.object(network_smoke.socket, "socketpair", side_effect=pair):
-            result = network_smoke.network_smoke(self.name)
+            result = network_smoke._network_smoke_inner(self.name, time.monotonic() + network_smoke.HOST_TIMEOUT_SECONDS)
         self.assertEqual(result["status"], "cleanup_failed")
         self.assertIn("socket_endpoint_close_failed", result["blockers"])
+
+
+class SupervisorTerminationTests(unittest.TestCase):
+    def test_owned_child_ignores_term_then_is_killed(self):
+        read_fd, write_fd = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(read_fd)
+            os.setsid()
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            os.write(write_fd, b"ready")
+            while True:
+                signal.pause()
+        os.close(write_fd)
+        unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+        reaped = False
+        try:
+            self.assertEqual(os.read(read_fd, 5), b"ready")
+            stopped, attempts = network_smoke._stop_evaluation(pid, True, time.monotonic() + 2)
+            self.assertTrue(stopped)
+            self.assertEqual(attempts, ["term", "kill"])
+            self.assertIsNone(unrelated.poll())
+            os.waitpid(pid, 0)
+            reaped = True
+        finally:
+            os.close(read_fd)
+            if not reaped:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            unrelated.terminate()
+            unrelated.wait(timeout=2)
+
+    def test_failed_signals_do_not_report_termination(self):
+        read_fd, write_fd = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(read_fd)
+            os.setsid()
+            os.write(write_fd, b"ready")
+            while True:
+                signal.pause()
+        os.close(write_fd)
+        try:
+            self.assertEqual(os.read(read_fd, 5), b"ready")
+            with patch.object(network_smoke.os, "killpg", side_effect=PermissionError("injected")):
+                stopped, attempts = network_smoke._stop_evaluation(pid, True, time.monotonic() + 0.1)
+            self.assertFalse(stopped)
+            self.assertIn("term_failed", attempts)
+        finally:
+            os.close(read_fd)
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
 
 
 if __name__ == "__main__":

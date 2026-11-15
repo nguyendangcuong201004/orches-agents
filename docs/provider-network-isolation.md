@@ -222,6 +222,43 @@ be preempted by this Python deadline, so a hard wall-clock upper bound for every
 operation is not established. No production real-provider timeout enforcement
 is claimed.
 
+## TASK 07B.6R7 independent evaluation supervision
+
+The outer controller forks an evaluation process before listener setup and
+monitors a bounded report pipe against its own absolute monotonic execution
+deadline. The evaluation establishes a new session and signals readiness
+before running setup or the namespace launch. It receives the same deadline
+for parent IPC transactions. A normally completed evaluation performs its own
+cleanup, returns its report, and exits without a termination signal. The outer
+controller waits for that direct child, adds supervision evidence, and writes
+the final report.
+
+On expiry the controller sends TERM, then KILL if needed, to the evaluation's
+verified initial process group, using a separate cleanup grace. It holds the
+direct child unreaped while signaling, preventing its PID from being recycled
+as a signal target. It observes termination with `waitid` and then reaps the
+child. No arbitrary host process enumeration is used. The report distinguishes
+verified, failed and unverified cleanup states; forced termination does not
+imply that inner thread, socket, root or descendant cleanup was verified.
+
+**The process-ownership acceptance gate remains blocked.** The existing
+namespace launcher starts a separate session. If `Popen` creates it but
+blocks before returning its PID, the outer controller cannot identify or safely
+terminate that launcher or its descendants. A missing PID is not evidence of
+absence. `--kill-child` applies when the namespace launcher exits; it does not
+prove that the launcher was stopped. The blocked-launch test proves the outer
+controller can stop its direct evaluation child without waiting for the mocked
+launch to return, not that an unreported launcher in another session is gone.
+
+The controller's own `fork`, synchronous evidence persistence and other
+kernel/filesystem operations are not independently bounded. The controller
+also cannot force uninterruptible kernel operations to complete. Forking from
+a multithreaded host can inherit locked Python or library state. This is a
+synthetic Linux fixture, not a production process supervisor. The child and
+parent still use independently started transaction deadlines, not a trusted
+shared per-request deadline grant. Real provider timeout enforcement and HTTPS
+transport remain unimplemented.
+
 OpenCode 2.3.0 requires provider authentication and HTTPS transport that the
 current controlled IPC boundary does not provide. A future adapter must bind
 one approved provider endpoint, stream responses, verify TLS, isolate
