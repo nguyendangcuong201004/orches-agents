@@ -53,6 +53,9 @@ CHECKS = (
     "real_opencode_supervision",
     "process_container_availability", "cgroup_delegation",
     "launcher_race_protection", "fresh_interpreter_startup",
+    "approval_request_integrity", "offline_approval_binding", "offline_ledger_atomicity",
+    "offline_ledger_persistence", "operator_identity_verification", "issuer_trust_boundary",
+    "approval_database_access_protection", "real_launch_authorization", "request_budget_enforcement",
 )
 
 
@@ -99,6 +102,15 @@ def worker_preflight() -> dict[str, Any]:
     checks: dict[str, dict[str, str]] = {key: _status("unverified") for key in CHECKS}
     blockers: list[str] = []
     evidence: dict[str, Any] = {}
+    for key in ("approval_request_integrity", "offline_approval_binding",
+                "offline_ledger_atomicity", "offline_ledger_persistence"):
+        checks[key] = {"status": "unverified", "scope": "current_preflight",
+                       "evidence": "none", "reason": "fixture_tests_not_run_by_preflight"}
+    for key in ("operator_identity_verification", "issuer_trust_boundary",
+                "approval_database_access_protection", "real_launch_authorization",
+                "request_budget_enforcement"):
+        checks[key] = {"status": "blocked", "scope": "live_worker",
+                       "evidence": "none", "reason": "independent_trust_or_enforcement_not_established"}
     capabilities = inspect_local_capabilities()
     evidence["process_container_capabilities"] = capabilities
     for key, reason in (
