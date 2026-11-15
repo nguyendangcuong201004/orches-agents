@@ -1,0 +1,359 @@
+# Trusted-local personal workflow
+
+This document describes the personal workflow that runs alongside the CAO
+project. It is a **trusted-local convenience workflow**, not a security
+sandbox, not a CAO session, and not a replacement for the offline admission
+controller. It invokes the installed Codex and OpenCode CLIs directly for one
+operator, after an explicit confirmation before every real model stage.
+
+The implementation is `src/orches_controller/personal.py`, with the
+`scripts/personal.sh` wrapper. It uses only the Python standard library.
+
+## Status
+
+Implemented and verified with deterministic mock providers on 2026-11-15:
+
+- `demo` runs the complete mock flow end to end in a disposable Git repository;
+- focused tests cover the approval gate, plan tampering, diff tampering,
+  dirty-repository refusal, controller-repository refusal, environment
+  sanitization, bounded timeouts, command construction, and Worker permissions;
+- no real Planner, Worker, or Reviewer request was made during implementation;
+- the generated Markdown Worker agent was loaded by
+  `opencode --standalone debug agents` without a model turn;
+- the installed Codex security layers were inspected, not launched.
+
+The real-pilot commands below are the next step and require the operator's
+explicit authorization.
+
+## Why this path is separate from CAO
+
+CAO 2.5.3 is the project's orchestration baseline, but its OpenCode provider is
+blocked for this workstation: it hardcodes OpenCode's configuration root to a
+Windows 9p mount and launches OpenCode v1 flags that the installed v2 CLI
+rejects. This workflow therefore bypasses CAO deliberately for trusted-local
+personal use. It does not modify CAO, its profiles, its home, or its engine, and
+it does not make CAO sessions.
+
+The constraints are narrower than CAO's target-state design:
+
+- no Supervisor agent;
+- no delegation, MCP server, plugin, callback, or session store;
+- one Planner, one Worker, and one Reviewer stage per run;
+- the controller records artifacts and stops; it never commits, pushes, merges,
+  or opens a pull request;
+- every real model stage requires an interactive typed confirmation.
+
+## Pinned routing
+
+Routing comes from `src/orches_controller/controller.py` and is not configurable
+per run:
+
+| Stage | Provider | Model | Reasoning | Security layer |
+| --- | --- | --- | --- | --- |
+| Planner | Codex CLI | `gpt-6.1-terra` | `xhigh` | `$CODEX_HOME/orches_planner.config.toml` |
+| Worker | OpenCode CLI | `opencode/deepseek-v4.1-flash-free#max` | `max` variant | generated per-run agent |
+| Reviewer | Codex CLI | `gpt-6.1-terra` | `xhigh` | `$CODEX_HOME/orches_reviewer.config.toml` |
+
+There is no fallback model. If a pinned model is unavailable, rate-limited, or
+fails, the stage stops and reports it. The workflow does not retry onto a
+different or paid model.
+
+The installed Codex layers must still pin `sandbox_mode = "read-only"` and
+`approval_policy = "never"`. The workflow checks those strings before a real
+Planner or Reviewer call. To reinstall the layers:
+
+```bash
+bash scripts/cao-env.sh codex-install
+```
+
+## Commands
+
+All commands run through the project wrapper so the source tree is on
+`PYTHONPATH`:
+
+```bash
+scripts/personal.sh plan --repo PATH --task FILE [--run-dir DIR] [--dry-run]
+scripts/personal.sh approve --run-dir DIR
+scripts/personal.sh implement --run-dir DIR [--dry-run] [--allow-worker-shell]
+scripts/personal.sh review --run-dir DIR [--dry-run]
+scripts/personal.sh status --run-dir DIR
+scripts/personal.sh demo [--cleanup]
+```
+
+`plan` refuses the `orches-agents` repository and any repository containing it.
+Use a separate disposable or working repository. The target must be a
+non-bare Git repository with a clean working tree, including untracked files.
+
+`--run-dir` is optional for `plan`. If omitted, a timestamped run directory is
+created under:
+
+```text
+~/.local/state/orches-agents/personal-runs
+```
+
+Override that location only deliberately with `ORCHES_PERSONAL_RUN_ROOT`. Run
+directories must be outside the target repository and the controller
+repository, and the run directory name must be a safe identifier.
+
+## Run directory
+
+Each run keeps all artifacts in one owner-only directory (mode `0700`; files
+`0600`):
+
+| Artifact | Meaning |
+| --- | --- |
+| `run.json` | Run state, mode, pinned inputs, stage status, digests |
+| `task.md` | Exact task text used for planning and review |
+| `plan.prompt.md` | Prompt sent to the Planner |
+| `plan.md` | Planner output, hash-bound into the approval |
+| `plan.approval.json` | Human approval of the exact task and plan |
+| `worker.report.md` | Worker final report (self-report, not independent evidence) |
+| `changes.status.txt` | NUL-normalized `git status` for the worktree |
+| `changes.patch` | Exact `--binary` diff of tracked and untracked changes |
+| `review.prompt.md` | Prompt sent to the Reviewer, including the exact diff |
+| `review.md` | Reviewer report and final verdict |
+| `events.log` | Local workflow events |
+| `logs/*.out`, `logs/*.err` | Provider stdout/stderr for real stages |
+| `worktree/` | Preserved Git worktree with the implementation |
+| `opencode-xdg/` | Isolated OpenCode configuration and generated agent |
+
+The controller never deletes the worktree. On failure, inspect it before
+deciding what to do. Starting a new run is the supported way to retry; a run
+with a failed implementation stage cannot be restarted in place.
+
+## Approval gates
+
+The workflow prints the action and asks for an exact token in a terminal:
+
+| Stage | Token |
+| --- | --- |
+| Planner real request | `run-planner` |
+| Plan approval | `approve-plan` |
+| Worker real request | `run-worker` |
+| Worker shell access | `allow-shell` (only with `--allow-worker-shell`) |
+| Reviewer real request | `run-reviewer` |
+
+`approve` binds the exact plan text, task digest, run id, and mode. Editing
+`plan.md` after approval invalidates it. `implement` also rechecks that the
+target HEAD, branch, and clean status still match planning. Any mismatch stops
+the run.
+
+Dry-run stages use deterministic mocks and do not ask for model-stage
+confirmations. The plan approval gate still exists; the demo records a clearly
+labeled fixture approval internally, while a manual dry-run uses `approve` in a
+terminal.
+
+## Worktree and diff contract
+
+`implement` creates:
+
+```text
+<run>/worktree
+```
+
+on branch:
+
+```text
+orches/personal-<run-id>
+```
+
+from the planned base commit. It does not switch the target repository's
+branch, does not modify its working tree, and does not create a commit. The
+controller explicitly rejects a Worker that changes the worktree `HEAD`.
+
+The diff is captured as:
+
+1. `git diff --binary <base>` for tracked changes; plus
+2. `git diff --no-index --binary /dev/null <path>` for every untracked,
+   non-ignored file.
+
+The saved `changes.patch` is the exact byte sequence hashed into `run.json`.
+`review` recaptures the worktree and refuses to review if the current diff no
+longer matches the saved digest. A review verdict covers only that digest and
+base commit.
+
+## Worker permissions and isolation
+
+The Worker runs through OpenCode v2 in the dedicated worktree with an isolated
+configuration root. The generated Markdown agent has these properties:
+
+- pinned model `opencode/deepseek-v4.1-flash-free#max`;
+- shell **denied** by default; `--allow-worker-shell` changes the permission to
+  allow and also requires the separate `allow-shell` confirmation;
+- read, glob, grep, and edit inside the worktree;
+- `external_directory`, subagents, skills, questions, Code Mode execution, web
+  fetch, and web search denied;
+- reads and edits of `.env`, `.env.*`, `*.pem`, and `*.key` denied, with
+  `.env.example` allowed;
+- no MCP server, plugin, or automatic approval (`--auto` is never passed).
+
+OpenCode is launched with:
+
+```text
+--standalone --agent <unique-id> --model opencode/deepseek-v4.1-flash-free#max
+--format default --archived --title orches-personal-<run-id>
+```
+
+`OPENCODE_DISABLE_PROJECT_CONFIG=true` suppresses repository configuration and
+`OPENCODE_DISABLE_CLAUDE_CODE=true` suppresses Claude compatibility files.
+`OPENCODE_DISABLE_AUTOUPDATE=true` and the isolated config also disable update
+checks and sharing. These controls reduce accidental inheritance; they do not
+make the Worker a sandbox.
+
+The prompt is stored in the Markdown agent body, not in a JSON configuration
+string. OpenCode expands `{env:...}` and `{file:...}` references in
+configuration values, so keeping model-generated plan text out of JSON prevents
+a plan from expanding environment or file contents into its own prompt.
+
+### What remains outside the boundary
+
+- The Worker is not OS-contained. A shell-enabled Worker can read the
+  operator's files and reach the network with the operator's authority.
+- Codex reads its normal authentication store. The workflow does not forward
+  API keys, cloud credentials, SSH agents, or unrelated environment variables,
+  but the provider CLI's own auth files remain available to it.
+- Codex layers are layered on the user's base Codex configuration. Inherited
+  user configuration, MCP servers, plugins, or hooks are not independently
+  proven absent.
+- OpenCode still loads machine-wide `/etc/opencode` configuration if present,
+  and repository instructions such as `AGENTS.md` remain part of the context.
+  Project OpenCode configuration is disabled, but this is not a complete
+  content-isolation guarantee.
+- Permission rules gate tools; they do not enforce a kernel boundary. Model
+  output and repository content are untrusted.
+- The worktree isolates changes from the main checkout, not access between
+  processes.
+
+Do not describe this workflow as contained, sandboxed, or safe for untrusted
+repositories. Use it only with repositories and task text the operator trusts.
+
+## Reviewer
+
+`review` builds a read-only Codex prompt containing the exact task, approved
+plan, Worker self-report, review contract, and captured diff. The Reviewer runs
+in the worktree with the pinned `orches_reviewer` layer and read-only sandbox.
+It must return the fields in `docs/review-contract.md`, including a final
+verdict of `approved`, `changes_requested`, or `blocked`.
+
+The controller checks that a valid verdict is present and records the verdict
+and report digest. It does not fix findings, merge, or reinterpret a verdict as
+permission to merge. The human operator makes the separate commit, push, and
+pull-request decision.
+
+## Deterministic demo
+
+```bash
+scripts/personal.sh demo
+```
+
+The demo creates a disposable Git repository, plans with the mock Planner,
+records a fixture approval, implements with the mock Worker in a separate
+worktree, captures the diff, reviews with the mock Reviewer, and checks:
+
+- the target repository remains clean and on `main`;
+- the target commit count is unchanged;
+- only the worktree contains the change;
+- the diff includes the new file and the modified README;
+- the approval binds the exact plan;
+- all expected artifacts exist;
+- the mock verdict is `approved`.
+
+It prints the disposable root and keeps the artifacts by default. Add
+`--cleanup` to remove that tree after the checks. The demo makes no model
+request and runs no shell command from a provider.
+
+## Real pilot
+
+These commands make real model requests and may incur usage. Run them only
+after explicit authorization, in a disposable or backed-up repository, from an
+interactive terminal.
+
+```bash
+# 1. Create a task file outside the target repository.
+cat > /tmp/personal-task.md <<'EOF'
+# Task
+Add a small documented function and its focused test. Do not commit, push,
+merge, or open a pull request.
+EOF
+
+# 2. Plan (real Codex, read-only; asks for run-planner).
+scripts/personal.sh plan \
+  --repo /path/to/your/repository \
+  --task /tmp/personal-task.md
+
+# 3. Inspect the plan and approval artifacts.
+scripts/personal.sh status --run-dir ~/.local/state/orches-agents/personal-runs/<run-id>
+less ~/.local/state/orches-agents/personal-runs/<run-id>/plan.md
+
+# 4. Approve the exact plan (asks for approve-plan).
+scripts/personal.sh approve --run-dir ~/.local/state/orches-agents/personal-runs/<run-id>
+
+# 5. Implement without shell access (asks for run-worker).
+scripts/personal.sh implement --run-dir ~/.local/state/orches-agents/personal-runs/<run-id>
+
+#    Or, only if the task needs tests and you accept the risk:
+# scripts/personal.sh implement --run-dir ... --allow-worker-shell
+#    This asks for allow-shell and then run-worker.
+
+# 6. Inspect the worktree and exact diff before reviewing.
+scripts/personal.sh status --run-dir ~/.local/state/orches-agents/personal-runs/<run-id>
+git -C ~/.local/state/orches-agents/personal-runs/<run-id>/worktree status --short
+less ~/.local/state/orches-agents/personal-runs/<run-id>/changes.patch
+
+# 7. Review the exact captured diff (asks for run-reviewer).
+scripts/personal.sh review --run-dir ~/.local/state/orches-agents/personal-runs/<run-id>
+
+# 8. Decide yourself whether to commit, push, or open a pull request.
+```
+
+For a no-model rehearsal, add `--dry-run` to `plan`, `implement`, and
+`review`. Use `scripts/personal.sh demo` for the automatic end-to-end check.
+
+## CLI compatibility notes
+
+Verified against the installed CLIs on 2026-11-15:
+
+- **Codex 0.167.0** supports `codex exec --profile`, `--sandbox read-only`,
+  `--model`, `-c key=value`, `--ephemeral`, `--json`, `-o FILE`, `-C DIR`, and
+  `-` for stdin. The workflow uses those flags and does not use `--yolo` or
+  `--dangerously-bypass-approvals-and-sandbox`.
+- **OpenCode v2.3.0** supports `run --standalone --agent`, `--model` with the
+  `provider/model#variant` form, `--format default`, `--archived`, and
+  `--title`. The workflow does not use `--auto`.
+- OpenCode v2 discovers Markdown agents under the isolated global config root
+  (`$OPENCODE_CONFIG_DIR/agents/<id>.md`). This was checked with
+  `opencode --standalone debug agents`, which loads agents without a model
+  turn. The JSON `agents` form is also documented, but the Markdown body avoids
+  configuration-string substitution of task and plan text.
+- OpenCode agent IDs and permission rules are accepted in the generated
+  Markdown frontmatter. The `#max` model variant resolves to provider
+  `opencode`, model `deepseek-v4.1-flash-free`, variant `max`.
+- CAO 2.5.3's OpenCode provider remains blocked and is not used by this
+  workflow. See [model-routing.md](model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
+
+## Failure behavior
+
+- A missing executable, missing Codex layer, invalid timeout, dirty target,
+  changed HEAD or branch, changed plan, failed stage, nonzero provider exit,
+  timeout, empty diff, invalid review verdict, or digest mismatch stops the run
+  with a controlled error and exit status `2`.
+- Provider subprocesses run in their own process group. On timeout the group is
+  terminated, then killed if it does not exit.
+- The worktree and all captured artifacts remain for inspection. The controller
+  does not remove or reset them.
+- No commit, push, merge, pull request, `sudo`, package installation, or system
+  configuration change is performed by the workflow.
+
+## Verification commands
+
+```bash
+bash -n scripts/personal.sh
+PYTHONPATH=src python3 -m pytest tests/personal -q
+PYTHONPATH=src python3 -m pytest tests -q
+git diff --check
+scripts/personal.sh demo --cleanup
+```
+
+The full suite passed with `291 passed, 2 skipped`; the focused personal-workflow
+suite passed with `24 passed`. The demo and focused checks are deterministic and
+make no provider request.

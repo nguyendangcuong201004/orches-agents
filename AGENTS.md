@@ -95,6 +95,34 @@ explicit authorization. TASK 06 is a preflight only; its candidate CAO commit
 is not approved or installed. The recommended next task is **TASK 07 — Implement
 Approved Compatibility Remediation**, only after explicit operator decisions.
 
+## Trusted-local personal workflow boundary
+
+A separate personal workflow lives in `src/orches_controller/personal.py` and
+`scripts/personal.sh`. It is **not** CAO and does not modify CAO, its profiles,
+or its home. It invokes the installed Codex and OpenCode CLIs directly for one
+operator and requires a typed confirmation before every real model stage.
+
+- Use `scripts/personal.sh demo` and the focused tests for deterministic
+  verification. They use mock providers and make no model request.
+- Do not run real `plan`, `approve`, `implement`, or `review` stages without
+  explicit operator authorization and an interactive terminal.
+- Do not use it against `orches-agents` itself; the controller refuses that
+  repository.
+- Worker shell access is denied by default. `--allow-worker-shell` is not a
+  sandbox and requires the separate `allow-shell` confirmation. Do not enable it
+  as a convenience.
+- The controller must not commit, push, merge, or create a pull request. It
+  preserves the worktree for human inspection and stops.
+- Run artifacts default to `~/.local/state/orches-agents/personal-runs` and must
+  stay outside the target and controller repositories.
+- The pinned routing is `gpt-6.1-terra`/`xhigh` for Planner and Reviewer and
+  `opencode/deepseek-v4.1-flash-free#max` for the Worker, with no fallback.
+- A Git worktree bounds accidental changes, not access. The Worker and the Codex
+  stages run with the operator's OS authority; inherited Codex MCP/plugin
+  configuration and machine-wide OpenCode configuration are not proven absent.
+- See [docs/personal-workflow.md](docs/personal-workflow.md) for commands,
+  artifacts, compatibility notes, and limitations.
+
 Operational boundaries for the installed runtime:
 
 - Do not run `cao update`. The version is pinned; upgrades require an explicit,

@@ -13,8 +13,37 @@ a Windows mount that cannot be owner-only, and it launches OpenCode v1 flags
 that the installed v2 CLI rejects. Both are recorded in
 [docs/model-routing.md](docs/model-routing.md#5-blockers-why-the-worker-is-configured-but-not-installed).
 The Reviewer is installed and sandbox-tested without inference; inherited MCP
-configuration remains a runtime security caveat. No orchestration workflow exists
-and no agent has run a live task.
+configuration remains a runtime security caveat. No CAO orchestration workflow
+exists and no agent has run a live task.
+
+A separate **trusted-local personal workflow** now provides `plan`, `approve`,
+`implement`, `review`, `status`, and deterministic `demo` commands. It invokes
+the installed Codex and OpenCode CLIs directly, pins the same models, requires
+typed confirmation before every real model stage, and never commits, pushes,
+merges, or opens a pull request. It is a convenience path, not a security
+sandbox and not a CAO session. See
+[docs/personal-workflow.md](docs/personal-workflow.md). Its mock flow is tested;
+no real Planner, Worker, or Reviewer request has been made.
+
+## Trusted-local personal workflow
+
+For a personal repository, the workflow can be started without CAO:
+
+```bash
+scripts/personal.sh plan --repo /path/to/repository --task /tmp/task.md
+scripts/personal.sh approve --run-dir <run-directory>
+scripts/personal.sh implement --run-dir <run-directory>
+scripts/personal.sh review --run-dir <run-directory>
+scripts/personal.sh status --run-dir <run-directory>
+scripts/personal.sh demo
+```
+
+Each run keeps the plan, prompts, logs, exact diff (including untracked files),
+review, and a preserved Git worktree in one directory under
+`~/.local/state/orches-agents/personal-runs`. Worker shell access is denied by
+default; `--allow-worker-shell` requires a second typed confirmation. The
+worktree isolates changes, not filesystem or network access. The operator
+retains every commit, push, merge, and pull-request decision.
 
 ## Purpose
 

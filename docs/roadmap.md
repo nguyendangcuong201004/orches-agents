@@ -6,6 +6,23 @@ verified and the results are recorded accurately.
 
 Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
+## Personal trusted-local workflow (parallel track)
+
+**Status:** Implemented and mock-verified (2026-11-15). Real provider stages are
+not authorized or tested.
+
+This is a deliberately separate convenience path for one trusted operator. It
+does not use CAO sessions, delegation, MCP, or the offline admission controller.
+`scripts/personal.sh` provides `plan`, `approve`, `implement`, `review`,
+`status`, and `demo`; every real model stage requires a typed confirmation; the
+Worker runs in a preserved Git worktree with shell denied by default; and the
+controller never commits, pushes, merges, or opens a pull request. The
+deterministic demo and focused tests pass. No real Planner, Worker, or Reviewer
+request has been made. See [personal-workflow.md](personal-workflow.md).
+
+This track does not change the CAO phase status below and does not resolve the
+Worker installation blockers. It is not a security sandbox.
+
 ## TASK 07A.2 — Guarded controller admission
 
 **TASK 07B.3 update:** the [runtime assessment](controlled-runtime-integration.md)
