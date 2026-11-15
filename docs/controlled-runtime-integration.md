@@ -345,3 +345,12 @@ TASK 07B.9 selects **NO_SAFE_RUNTIME_AVAILABLE** based on read-only local
 capability evidence; see [the process containment ADR](adr-07b9-process-containment.md).
 This decision does not authorize a live Worker or change the existing
 supervisor.
+
+## TASK 07B.13 — Deployment readiness
+
+[TASK 07B.13](07b13-deployment-readiness.md) defines the admission-time
+measurement contract, the measurement-to-use race analysis, the deployment
+prerequisite matrix, the environment comparison and the fail-closed acceptance
+sequence for a future Worker. It changes no runtime decision and authorizes no
+execution. `runtime_allowed` remains `false` and `actual_model_calls` remains
+`0`.
