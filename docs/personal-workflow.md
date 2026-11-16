@@ -22,6 +22,12 @@ Implemented and verified with deterministic mock providers on 2026-11-15:
   `opencode --standalone debug agents` without a model turn;
 - the installed Codex security layers were inspected, not launched.
 
+The recorded real pilots subsequently had different outcomes: the 2026-11-15
+run completed planning and approval but its Worker failed; the 2026-11-16 run
+completed the Worker and its approved review verdict was recovered offline
+after verdict parsing failed. Neither outcome establishes general model
+reliability. MVP-03 itself makes no real provider request.
+
 The real-pilot commands below require the operator's explicit authorization.
 
 ## Why this path is separate from CAO
@@ -66,6 +72,71 @@ bash scripts/cao-env.sh codex-install
 ```
 
 ## Commands
+
+### OpenCode integration
+
+The optional `/orches` command uses the same controller, not CAO or a second
+workflow engine. Install it explicitly once, from this checkout:
+
+```bash
+python3 scripts/install-opencode-command.py
+```
+
+This creates `$XDG_CONFIG_HOME/opencode/commands/orches.md` (default
+`~/.config/opencode/commands/orches.md`). It refuses to overwrite an existing
+command. It references this checkout by absolute path, so reinstall after moving
+the checkout (remove or move the old command yourself first). Project commands
+with the same name override global commands. OpenCode reloads command files;
+use `/reload` if necessary. No setup is performed automatically.
+
+Open OpenCode in a **different, clean Git repository**, then enter:
+
+```text
+/orches Add a login feature with tests
+```
+
+The assistant creates an external request directory and uses the file-writing
+tool to save the task; the task is never placed in a command-template shell
+block or passed as shell syntax. Choose a mock or real Planner when asked.
+For a mock, the assistant can run planning immediately. For a real plan, copy
+the displayed bridge command into a separate interactive terminal and type
+`run-planner`. Come back and ask `/orches inspect <run-directory>`; the plan,
+paths, and terminal commands are displayed. The assistant is model-driven:
+verify the task and commands it presents before proceeding.
+
+Read the exact plan, run the printed `approve` command in your terminal, and
+type `approve-plan`. An OpenCode question or tool permission is **not** recorded
+as approval, including for mock runs. Ask `/orches inspect <run-directory>`
+again. The printed `implement` command starts the Worker after the existing
+`run-worker` terminal confirmation for real runs; for mocks, ask the assistant
+to execute the mock implementation. Inspect the saved diff. The printed
+`review` command starts the independent Codex Reviewer after `run-reviewer` for
+real runs; for mocks, ask the assistant to execute the mock review. Resume with
+`/orches inspect <run-directory>` to see the plan, diff, review, findings,
+verdict, paths and next steps without repeating any model stage.
+
+The bridge refuses duplicate planning, implementation, approval, and review
+attempts and serializes its own stage commands. If a review fails, inspect it
+and use the existing `recover-review` or deliberate retry via `personal.sh`;
+the bridge never silently retries it. This bridge lock does not coordinate
+independent direct `personal.sh` invocations: do not run both concurrently.
+The ordinary controller remains authoritative for modes, state, artifacts,
+models, approval, and worktrees.
+
+The outer OpenCode assistant can consume its own model requests, potentially
+billable, in addition to Planner, Worker, and Reviewer requests. The Worker uses
+a separate standalone OpenCode process with its own configuration and project
+config disabled; it does not intentionally invoke this command. Machine-wide
+configuration and repository instructions remain outside that guarantee, as
+described below. Worker shell is denied by default. No fallback model is used;
+the human alone decides whether to commit, push, open a PR, or merge.
+Large artifacts may be truncated by OpenCode's tool-output limits; inspect the
+saved files directly before approval or a Git decision.
+
+For provider-free testing use a disposable target and choose mock mode. The
+mock creates deterministic fixture changes, not a real implementation.
+The bridge itself does not bypass the existing interactive gates or permit
+enabling Worker shell; the separately documented CLI retains that opt-in.
 
 All commands run through the project wrapper so the source tree is on
 `PYTHONPATH`:
