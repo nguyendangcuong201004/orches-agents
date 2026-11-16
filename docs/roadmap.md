@@ -8,17 +8,18 @@ Status values: **Done**, **In progress**, **Planned**, **Blocked**.
 
 ## Personal trusted-local workflow (parallel track)
 
-**Status:** Implemented and mock-verified (2026-11-15). Real provider stages are
-not authorized or tested.
+**Status:** Manual and autonomous modes are implemented. Autonomous publishing
+is mock-verified; real GitHub publication has not been piloted.
 
 This is a deliberately separate convenience path for one trusted operator. It
 does not use CAO sessions, delegation, MCP, or the offline admission controller.
 `scripts/personal.sh` provides `plan`, `approve`, `implement`, `review`,
-`status`, and `demo`; every real model stage requires a typed confirmation; the
-Worker runs in a preserved Git worktree with shell denied by default; and the
-controller never commits, pushes, merges, or opens a pull request. The
-deterministic demo and focused tests pass. No real Planner, Worker, or Reviewer
-request has been made. See [personal-workflow.md](personal-workflow.md).
+`status`, `demo`, and separate autonomous commands. Manual real stages require
+typed confirmation. The Worker uses a preserved Git worktree with shell denied
+by default. Autonomous runs may publish a feature-branch PR only with explicit
+authorization; neither mode merges. The deterministic demo and focused tests
+pass. See [personal-workflow.md](personal-workflow.md) for pilot history and
+limitations.
 
 This track does not change the CAO phase status below and does not resolve the
 Worker installation blockers. It is not a security sandbox.

@@ -6,6 +6,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import tempfile
@@ -79,6 +80,9 @@ def authorize(
     allowed_paths: Sequence[str],
     validation_commands: Sequence[dict[str, Any]],
     execution_mode: str = "autonomous-mock",
+    publication: str = "none",
+    github_repo: str | None = None,
+    remote: str | None = None,
 ) -> dict[str, Any]:
     """Build an exact scope; the caller must obtain explicit run authorization.
 
@@ -87,6 +91,18 @@ def authorize(
     """
     if execution_mode not in ("autonomous-mock", "autonomous-real"):
         raise PolicyError("invalid autonomous execution mode")
+    if publication not in ("none", "feature-branch-pr-only"):
+        raise PolicyError("invalid publication authorization")
+    if publication == "none" and (github_repo is not None or remote is not None):
+        raise PolicyError("publication target requires explicit publication authorization")
+    if publication != "none" and (
+        not isinstance(github_repo, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]+", github_repo)
+        or github_repo.endswith(("/.", "/..", ".git"))
+        or not isinstance(remote, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", remote)
+    ):
+        raise PolicyError("publication requires an explicit GitHub owner/repository and remote name")
     info = personal._repo_info(repo)
     personal._require_clean(info)
     if info.head != base_head or info.branch != base_branch or base_branch == "(detached HEAD)":
@@ -124,9 +140,12 @@ def authorize(
         "allowed_paths": sorted(paths),
         "validation_commands": commands,
         "worker_shell": False,
-        "publication": "none",
+        "publication": publication,
         "merge": False,
     }
+    if publication != "none":
+        scope["github_repo"] = github_repo
+        scope["remote"] = remote
     return {"scope": scope, "sha256": scope_digest(scope)}
 
 
@@ -155,7 +174,7 @@ def check_paths(record: dict[str, Any], paths: Sequence[str]) -> None:
             raise PolicyError(f"changed path is not authorized: {path}")
 
 
-def check_worktree(record: dict[str, Any], worktree: Path) -> None:
+def check_worktree(record: dict[str, Any], worktree: Path, *, head: str | None = None) -> None:
     scope = record["scope"]
     candidate = Path(worktree)
     if candidate.is_symlink() or not candidate.is_dir() or str(candidate.resolve()) != scope["worktree"]:
@@ -172,7 +191,7 @@ def check_worktree(record: dict[str, Any], worktree: Path) -> None:
         Path(top).resolve() != candidate.resolve()
         or Path(git_common).resolve() != Path(repo_common).resolve()
         or branch != scope["branch"]
-        or personal._worktree_head(candidate) != scope["base_head"]
+        or personal._worktree_head(candidate) != (head or scope["base_head"])
     ):
         raise PolicyError("validation worktree revision or branch does not match authorization")
 

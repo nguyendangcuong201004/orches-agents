@@ -34,11 +34,12 @@ The real-pilot commands below require the operator's explicit authorization.
 ### Autonomous mode development status
 
 The separate `autonomous` CLI mode runs Planner → Worker → validation →
-Reviewer, then **stops after review**. It does not commit, push, create a PR,
-merge, or repair review findings. `/orches` and the manual mode remain unchanged.
+Reviewer. By default it **stops after review**; a new run can explicitly
+authorize feature-branch commit, push and PR creation. It never merges or
+repairs review findings. `/orches` and the manual mode remain unchanged.
 The deterministic mock pipeline and real adapter command construction are tested
 without real provider requests. Autonomous real-provider behavior has not been
-validated in an end-to-end pilot.
+validated in an end-to-end pilot. Real GitHub publishing has not been exercised.
 
 The deliberate `autonomous` invocation authorizes one exact task, repository,
 base, literal file list, validation commands, worktree, branch and pinned
@@ -88,9 +89,54 @@ requested. Worker shell stays denied. The inherited-configuration limitations
 below apply. No fallback is configured. The test suite does not invoke `--real`
 providers.
 
+To additionally authorize publication when starting a **new** run, append:
+
+```text
+--publish --github-repo OWNER/REPOSITORY --remote origin
+```
+
+The current clean checkout branch and commit are the authorized PR base. The
+remote must have exactly one fetch URL and one push URL, both matching that
+GitHub repository over HTTPS or SSH; Git URL rewrites are refused. A dedicated
+`orches/personal-<run-name>` branch is the only push destination. The real
+adapter checks GitHub authentication, repository identity, unchanged base,
+applicable feature-branch rules, remote branch and existing PR before acting.
+It refuses an unverifiable or protected branch, a failed test, a non-approved
+review, changed evidence, or a changed worktree. It uses an isolated index and
+the exact reviewed patch to construct and verify the commit tree; no Git hooks
+are invoked. Existing manual runs and autonomous runs authorized with
+`publication: none` cannot be upgraded to publish.
+
+In `--mock --publish` mode, the commit is **real but local to the disposable
+target repository**; push and PR creation use a persistent fake, make no network
+requests and produce a clearly labeled fake PR URL. Never confuse the fixture
+verdict or URL with a real review or PR. Real publishing may require GitHub CLI
+authentication and Git transport credentials configured by the operator; the
+controller's sanitized Git environment deliberately disables global Git config
+and does not forward SSH agent variables. Some credential setups will therefore
+not work without a separately reviewed configuration. GitHub API access to
+branch rules must be available; failures stop rather than bypass verification.
+Run a real pilot only after explicit operator authorization and independent
+review of the implementation and target.
+
+After that decision, an example real-pilot invocation is:
+
+```bash
+scripts/personal.sh autonomous --repo /path/to/clean-target \
+  --task /path/to/task.md --config /path/to/autonomous.json \
+  --run-dir /path/to/new-run --real --publish \
+  --github-repo OWNER/REPOSITORY --remote origin
+```
+
+The task and command configuration must be prepared and inspected first. This
+command can consume paid model usage and publish a real branch and PR; it was
+not run during implementation.
+
 The new run directory contains `authorization.json`, `autonomous.json`,
 `task.md`, `plan.prompt.md`, `plan.json`, `worker.report.md`, `changes.patch`,
-`validation.json`, `review.prompt.md`, `review.md`, and `events.log`. Real
+`validation.json`, `review.prompt.md`, `review.md`, and `events.log`. Published
+runs also record `publication.json`; mock published runs have
+`mock-github.json`. Real
 provider logs and Worker configuration are also retained. Validation exit
 statuses and output are bound to the reviewed diff; failure, timeout, changed
 diff or unauthorized path stops before review. The review prompt contains the
@@ -99,13 +145,22 @@ is a fixture and does not assess code quality.
 
 The controller serializes its own autonomous run with a lock. Resume skips
 completed stages, rechecks their evidence, and proceeds only at a clean stage
-boundary. An interrupted or failed in-flight stage is **not retried** because
+boundary. An interrupted or failed in-flight model or validation stage is **not retried** because
 its external effects may be unknown; inspect the preserved artifacts and start
 a new run after an explicit decision. Normal terminal interruption and SIGTERM
 terminate an active provider or validation process group, but an abrupt
 unhandleable termination (such as SIGKILL) can leave child processes running;
 inspect and stop them manually before deciding what to do. No automatic
 destructive cleanup occurs.
+Publication resumes by inspecting the expected local commit, exact reviewed
+tree, remote feature-branch SHA and matching PR before performing an action.
+If a previously confirmed branch or PR disappears, or remote state is ambiguous,
+it stops for manual inspection. If an attempted push or PR creation has an
+uncertain result and the corresponding remote object is not found, resume does
+not repeat that action automatically; inspect it manually. Pushes are never
+forced. The local run lock does
+not exclude independent Git or GitHub clients; races with those clients remain a
+trusted-local limitation.
 The local scope copies and hashes detect accidental or one-sided edits but are
 not tamper-proof attestations against a user or process that can alter both.
 Concurrent direct Git operations or unrelated tools are not covered by the
@@ -127,8 +182,8 @@ The constraints are narrower than CAO's target-state design:
 - no Supervisor agent;
 - no delegation, MCP server, plugin, callback, or session store;
 - one Planner, one Worker, and one Reviewer stage per run;
-- the controller records artifacts and stops; it never commits, pushes, merges,
-  or opens a pull request;
+- manual runs record artifacts and stop; autonomous runs publish only with
+  explicit per-run authorization and never merge;
 - in manual mode, every real model stage requires an interactive typed
   confirmation; autonomous mode uses the scoped invocation described above.
 
@@ -522,8 +577,9 @@ Verified against the installed CLIs on 2026-11-15:
   terminated, then killed if it does not exit.
 - The worktree and all captured artifacts remain for inspection. The controller
   does not remove or reset them.
-- No commit, push, merge, pull request, `sudo`, package installation, or system
-  configuration change is performed by the workflow.
+- Manual runs never commit, push or create a PR. Autonomous runs do so only
+  with explicit publication authorization and a successful review. Neither mode
+  merges, uses `sudo`, installs packages, or changes system configuration.
 
 ## Verification commands
 

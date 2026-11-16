@@ -16,14 +16,13 @@ The Reviewer is installed and sandbox-tested without inference; inherited MCP
 configuration remains a runtime security caveat. No CAO orchestration workflow
 exists and no agent has run a live task.
 
-A separate **trusted-local personal workflow** now provides `plan`, `approve`,
-`implement`, `review`, `status`, and deterministic `demo` commands. It invokes
-the installed Codex and OpenCode CLIs directly, pins the same models, requires
-typed confirmation before every real model stage, and never commits, pushes,
-merges, or opens a pull request. It is a convenience path, not a security
-sandbox and not a CAO session. See
-[docs/personal-workflow.md](docs/personal-workflow.md). Its mock flow is tested;
-no real Planner, Worker, or Reviewer request has been made.
+A separate **trusted-local personal workflow** invokes the installed Codex and
+OpenCode CLIs directly with pinned models. Manual stages require typed
+confirmation and never publish. A separate autonomous mode can publish a
+feature-branch PR only when explicitly authorized at run creation; it never
+merges. It is a convenience path, not a security sandbox or CAO session. The
+autonomous publishing pipeline is mock-tested; real GitHub publication has not
+been piloted. See [docs/personal-workflow.md](docs/personal-workflow.md).
 
 ## Trusted-local personal workflow
 
@@ -43,7 +42,9 @@ review, and a preserved Git worktree in one directory under
 `~/.local/state/orches-agents/personal-runs`. Worker shell access is denied by
 default; `--allow-worker-shell` requires a second typed confirmation. The
 worktree isolates changes, not filesystem or network access. The operator
-retains every commit, push, merge, and pull-request decision.
+retains every merge decision. Manual runs leave commit, push and PR decisions
+to the operator; autonomous runs can be explicitly authorized to publish a
+feature-branch PR.
 
 ## Purpose
 

@@ -23,12 +23,12 @@ historical proposals, not an authorization or the new trusted execution design.
 A separate [trusted-local personal workflow](personal-workflow.md) exists beside
 both designs. It invokes installed Codex and OpenCode CLIs directly for one
 operator, without CAO sessions, delegation, MCP, or the admission controller. It
-pins the same model routing, requires typed confirmation before each real model
-stage, captures an exact diff from a preserved Git worktree, and never commits,
-pushes, merges, or opens a pull request. It is a convenience path for trusted
-repositories, not a security boundary, and it is not part of the CAO target
-architecture. Only its deterministic mock flow is verified; no real provider
-stage has run.
+pins the same model routing and captures an exact diff from a preserved Git
+worktree. Manual stages require typed confirmation and never publish; a separate
+autonomous mode can publish a feature-branch PR only with explicit run
+authorization. It never merges. It is a convenience path for trusted
+repositories, not a security boundary or part of the CAO target architecture.
+The autonomous publishing flow is mock-verified, not real-piloted.
 
 The components below are the target design. Phase 02 installed the local CAO
 runtime (2.5.3) and a compatible tmux. TASK 03 added the first two agent

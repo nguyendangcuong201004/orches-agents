@@ -1968,8 +1968,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="personal.sh",
         description=(
             "Trusted-local personal workflow: read-only Planner, human plan approval, "
-            "Worktree Worker, independent Reviewer. It never commits, pushes, merges, "
-            "or opens a pull request."
+            "Worktree Worker, independent Reviewer. Manual runs never publish; "
+            "autonomous publication requires explicit authorization. Never merges."
         ),
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2024,6 +2024,9 @@ def _parser() -> argparse.ArgumentParser:
     autonomous.add_argument("--task", required=True)
     autonomous.add_argument("--config", required=True, help="JSON file with literal paths and allowed validation commands")
     autonomous.add_argument("--run-dir", required=True, help="new run directory outside the repositories")
+    autonomous.add_argument("--publish", action="store_true", help="authorize feature-branch PR publication")
+    autonomous.add_argument("--github-repo", help="authorized GitHub owner/repository")
+    autonomous.add_argument("--remote", help="authorized Git remote name")
     mode = autonomous.add_mutually_exclusive_group(required=True)
     mode.add_argument("--mock", action="store_true", help="use deterministic mock providers")
     mode.add_argument("--real", action="store_true", help="authorize real pinned provider requests")
@@ -2051,6 +2054,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     state = autonomous.start(
                         repo=Path(args.repo), task_file=Path(args.task),
                         config_file=Path(args.config), run_dir=Path(args.run_dir), mock=args.mock,
+                        publish=args.publish, github_repo=args.github_repo, remote=args.remote,
                     )
                 else:
                     state = autonomous.resume(run_dir=run)
@@ -2064,7 +2068,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Mode: {state['mode']}")
             print(f"Review verdict: {state['review']['verdict']}")
             print(f"Diff sha256: {state['diff_sha256']}")
-            print("Stopped after review. No commit, push, merge, or pull request was performed.")
+            if state.get("publication", {}).get("pr_url"):
+                print(f"Commit: {state['publication']['commit_sha']}")
+                if state["publication"].get("mock"):
+                    print(f"Mock pull request (not created on GitHub): {state['publication']['pr_url']}")
+                else:
+                    print(f"Pull request: {state['publication']['pr_url']}")
+                print("Human review and merge decision required; no merge was performed.")
+            else:
+                print("Stopped after review. No commit, push, merge, or pull request was performed.")
         elif args.command == "plan":
             state = create_plan(
                 repo_path=args.repo,

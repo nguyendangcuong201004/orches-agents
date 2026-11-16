@@ -1,4 +1,4 @@
-"""Separate trusted-local autonomous run, stopping after independent review.
+"""Separate trusted-local autonomous run with optional authorized publication.
 
 The saved scope is an operator-authorized local record, not a security boundary.
 Manual personal workflow approvals and confirmations are not used or changed.
@@ -41,7 +41,9 @@ def _save(run: Path, state: dict[str, Any]) -> None:
     p._write_json(run / "autonomous.json", state)
 
 
-def start(*, repo: Path, task_file: Path, config_file: Path, run_dir: Path, mock: bool) -> dict[str, Any]:
+def start(*, repo: Path, task_file: Path, config_file: Path, run_dir: Path, mock: bool,
+          publish: bool = False, github_repo: str | None = None,
+          remote: str | None = None) -> dict[str, Any]:
     """Deliberate invocation authorizes exactly one saved scope; never a manual approval."""
     info = p._repo_info(repo)
     p._require_clean(info)
@@ -59,6 +61,8 @@ def start(*, repo: Path, task_file: Path, config_file: Path, run_dir: Path, mock
         run_dir=run_dir, allowed_paths=config["allowed_paths"],
         validation_commands=config["validation_commands"],
         execution_mode="autonomous-mock" if mock else "autonomous-real",
+        publication="feature-branch-pr-only" if publish else "none",
+        github_repo=github_repo, remote=remote,
     )
     run_dir.expanduser().parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -90,7 +94,7 @@ def _verify(run: Path, state: dict[str, Any], *, worktree: bool = False) -> dict
         or scope.get("worktree") != str(run / "worktree")
         or scope.get("branch") != f"orches/personal-{run.name}"
         or scope.get("worker_shell") is not False
-        or scope.get("publication") != "none" or scope.get("merge") is not False
+        or scope.get("publication") not in ("none", "feature-branch-pr-only") or scope.get("merge") is not False
         or scope.get("models") != {
             "planner": [p.PLANNER_MODEL, p.PLANNER_EFFORT],
             "worker": [p.WORKER_MODEL, p.WORKER_VARIANT],
@@ -324,6 +328,9 @@ def resume(*, run_dir: Path) -> dict[str, Any]:
         state = _load_json(run / "autonomous.json", "autonomous state")
         if not isinstance(state, dict) or not isinstance(state.get("stages"), dict):
             raise p.WorkflowError("invalid autonomous run state")
+        if "publication" in state:
+            from . import github_publisher
+            return github_publisher.publish(run, state)
         seen_pending = False
         for name in STAGES:
             status = state["stages"].get(name, {}).get("status")
@@ -382,6 +389,9 @@ def resume(*, run_dir: Path) -> dict[str, Any]:
                 _save(run, state)
                 p._event(run, f"autonomous {name} failed")
                 raise
+        if state["authorization"]["scope"]["publication"] == "feature-branch-pr-only":
+            from . import github_publisher
+            return github_publisher.publish(run, state)
         return state
 
 
@@ -406,5 +416,16 @@ def status(*, run_dir: Path) -> str:
         lines.append(f"Diff sha256: {state['diff_sha256']}")
     if isinstance(state.get("review"), dict):
         lines.append(f"Review verdict: {state['review'].get('verdict', 'unknown')}")
-    lines.append("Stops after review; no commit, push, merge, or pull request.")
+    publication = state.get("publication")
+    if isinstance(publication, dict):
+        lines.append(f"Publication: {publication.get('status', 'pending')}")
+        if publication.get("commit_sha"):
+            lines.append(f"Commit: {publication['commit_sha']}")
+        if publication.get("pr_url"):
+            label = "Mock pull request (not created on GitHub)" if publication.get("mock") else "Pull request"
+            lines.append(f"{label}: {publication['pr_url']}")
+    elif scope.get("publication") == "none":
+        lines.append("Stops after review; no commit, push, merge, or pull request.")
+    else:
+        lines.append("Publication authorized; no merge is authorized.")
     return "\n".join(lines) + "\n"

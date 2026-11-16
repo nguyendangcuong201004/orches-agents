@@ -114,11 +114,13 @@ operator and requires a typed confirmation before every real model stage.
 - Worker shell access is denied by default. `--allow-worker-shell` is not a
   sandbox and requires the separate `allow-shell` confirmation. Do not enable it
   as a convenience.
-- The controller must not commit, push, merge, or create a pull request. It
-  preserves the worktree for human inspection and stops.
-- Autonomous mode stops after independent review, does not use manual approval
-  tokens, and uses only explicitly configured trusted-local validation commands.
-  Test execution is not a security sandbox. See `docs/personal-workflow.md`.
+- The manual controller must not commit, push, merge, or create a pull request.
+  Autonomous runs may commit and publish only when the operator explicitly
+  authorizes feature-branch PR publication at run creation; never merge.
+- Autonomous mode does not use manual approval tokens and uses only explicitly
+  configured trusted-local validation commands. Test execution is not a
+  security sandbox. Do not use real publishing during implementation or tests.
+  See `docs/personal-workflow.md`.
 - Run artifacts default to `~/.local/state/orches-agents/personal-runs` and must
   stay outside the target and controller repositories.
 - The pinned routing is `gpt-6.1-terra`/`xhigh` for Planner and Reviewer and

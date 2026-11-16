@@ -3,8 +3,8 @@
 # scripts/personal.sh - trusted-local personal AI coding workflow.
 #
 # This wrapper runs the project module directly. It is deliberately separate
-# from CAO and from the offline admission controller, and it never commits,
-# pushes, merges, or opens a pull request.
+# from CAO and from the offline admission controller. Manual runs never publish;
+# autonomous runs publish only with explicit authorization and never merge.
 #
 # Usage:
 #   scripts/personal.sh plan --repo PATH --task FILE [--run-dir DIR] [--dry-run]
@@ -14,7 +14,7 @@
 #   scripts/personal.sh recover-review --run-dir DIR
 #   scripts/personal.sh status --run-dir DIR
 #   scripts/personal.sh demo [--cleanup]
-#   scripts/personal.sh autonomous --repo PATH --task FILE --config JSON --run-dir DIR (--mock|--real)
+#   scripts/personal.sh autonomous --repo PATH --task FILE --config JSON --run-dir DIR (--mock|--real) [--publish --github-repo OWNER/REPO --remote NAME]
 #   scripts/personal.sh autonomous-status --run-dir DIR
 #   scripts/personal.sh autonomous-resume --run-dir DIR
 #
