@@ -11,6 +11,7 @@
 #   scripts/personal.sh approve --run-dir DIR
 #   scripts/personal.sh implement --run-dir DIR [--dry-run] [--allow-worker-shell]
 #   scripts/personal.sh review --run-dir DIR [--dry-run]
+#   scripts/personal.sh recover-review --run-dir DIR
 #   scripts/personal.sh status --run-dir DIR
 #   scripts/personal.sh demo [--cleanup]
 #

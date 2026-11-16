@@ -1369,20 +1369,37 @@ def implement_plan(
     return state
 
 
-VERDICT = re.compile(
-    r"(?im)^\s*(?:[-*+]\s+)?[*_]{0,2}final verdict[*_]{0,2}\s*:\s*[*_]{0,2}\s*"
-    r"(approved|changes_requested|blocked)\b"
+VERDICT_LINE = re.compile(
+    r"(?im)^[ \t]*(?:[-*+][ \t]+)?"
+    r"(?:\*\*final verdict:\*\*|\*\*final verdict\*\*[ \t]*:"
+    r"|__final verdict:__|__final verdict__[ \t]*:|final verdict[ \t]*:)"
+    r"[ \t]*(.*)$"
+)
+VERDICT_VALUE = re.compile(
+    r"(?i)^(?:`(approved|changes_requested|blocked)`"
+    r"|\*\*(approved|changes_requested|blocked)\*\*"
+    r"|__(approved|changes_requested|blocked)__"
+    r"|(approved|changes_requested|blocked))"
+    r"[ \t]*(?:(?:—|–|-|[.,;])[ \t]*(?:.*)?)?$"
+)
+VERDICT_ERROR = (
+    "reviewer report has no valid 'Final verdict' line "
+    "(approved, changes_requested, or blocked)"
 )
 
 
 def _review_verdict(report: str) -> str:
-    matches = list(VERDICT.finditer(report))
-    if not matches:
-        raise WorkflowError(
-            "reviewer report has no valid 'Final verdict' line "
-            "(approved, changes_requested, or blocked)"
-        )
-    return matches[-1].group(1).lower()
+    values = []
+    for line in VERDICT_LINE.finditer(report):
+        match = VERDICT_VALUE.fullmatch(line.group(1))
+        if not match:
+            raise WorkflowError(VERDICT_ERROR)
+        values.append(next(value.lower() for value in match.groups() if value))
+    if not values:
+        raise WorkflowError(VERDICT_ERROR)
+    if len(set(values)) != 1:
+        raise WorkflowError("reviewer report has conflicting 'Final verdict' lines")
+    return values[0]
 
 
 def _review_prompt(
@@ -1445,18 +1462,8 @@ the exact captured diff digest and base commit as the reviewed revision.
 """
 
 
-def review_changes(
-    *,
-    run_dir: str | Path,
-    dry_run: bool,
-    timeout: int = DEFAULT_REVIEW_TIMEOUT,
-    confirm: Confirm = _confirm,
-) -> dict[str, Any]:
-    """Independently review the exact captured diff."""
-    timeout = _valid_timeout(timeout)
-    run = Path(run_dir).expanduser().resolve()
-    state = _load_state(run)
-    _require_mode(state, dry_run)
+def _review_inputs(run: Path, state: dict[str, Any]) -> tuple:
+    """Validate the approved inputs and current worktree for review."""
     if _stage(state, "worker").get("status") != "complete":
         raise WorkflowError("no completed implementation to review")
     plan_text, plan_sha = _require_approval(run, state)
@@ -1493,6 +1500,23 @@ def review_changes(
     task_sha = _task_sha(state)
     if _sha256_text(task_text) != task_sha:
         raise WorkflowError("task changed after planning; start a new run")
+    return info, worktree, plan_text, plan_sha, diff_bytes, diff_sha, task_text, task_sha
+
+
+def review_changes(
+    *,
+    run_dir: str | Path,
+    dry_run: bool,
+    timeout: int = DEFAULT_REVIEW_TIMEOUT,
+    confirm: Confirm = _confirm,
+) -> dict[str, Any]:
+    """Independently review the exact captured diff."""
+    timeout = _valid_timeout(timeout)
+    run = Path(run_dir).expanduser().resolve()
+    state = _load_state(run)
+    _require_mode(state, dry_run)
+    (info, worktree, plan_text, plan_sha, diff_bytes, diff_sha,
+     task_text, task_sha) = _review_inputs(run, state)
     worker_report = _optional_text(run / "worker.report.md", MAX_REVIEW_BYTES)
     prompt = _review_prompt(
         task_text=task_text,
@@ -1527,8 +1551,10 @@ def review_changes(
         )
         confirm("Reviewer", detail, "run-reviewer")
 
-    _start_stage(run, state, "review")
+    stage = _start_stage(run, state, "review")
     try:
+        stage["prompt_sha256"] = _sha256_text(prompt)
+        _save_state(run, state)
         if dry_run:
             review_text = _mock_review(task_sha, state["base_head"], diff_sha)
             _write_text(run / "review.md", review_text)
@@ -1539,6 +1565,14 @@ def review_changes(
                 "exit_code": 0,
                 "timed_out": False,
             }
+            _stage(state, "review").update(
+                {"exit_code": 0, "timed_out": False, "duration_seconds": 0.0}
+            )
+            state["review"] = {
+                "sha256": _sha256_text(review_text),
+                "bytes": len(review_text.encode("utf-8")),
+            }
+            _save_state(run, state)
         else:
             result = _run_provider(
                 _codex_command(
@@ -1605,6 +1639,64 @@ def review_changes(
     except Exception as exc:
         _fail_stage(run, state, "review", exc)
         raise
+    return state
+
+
+def recover_review(*, run_dir: str | Path) -> dict[str, Any]:
+    """Recover only a successful provider call rejected by verdict parsing."""
+    run = Path(run_dir).expanduser().resolve()
+    state = _load_state(run)
+    stage = _stage(state, "review")
+    if stage.get("status") != "failed" or stage.get("error") != VERDICT_ERROR:
+        raise WorkflowError("review did not fail solely during verdict parsing")
+    if (
+        type(stage.get("exit_code")) is not int
+        or stage["exit_code"] != 0
+        or stage.get("timed_out") is not False
+    ):
+        raise WorkflowError("review provider did not complete successfully")
+    report = _read_limited(run / "review.md", "review report", MAX_REVIEW_BYTES)
+    saved = state.get("review")
+    if (
+        not isinstance(saved, dict)
+        or saved.get("sha256") != _sha256_text(report)
+        or saved.get("bytes") != len(report.encode("utf-8"))
+    ):
+        raise WorkflowError("review report does not match its saved digest and size")
+
+    (info, worktree, plan_text, plan_sha, diff_bytes, diff_sha,
+     task_text, task_sha) = _review_inputs(run, state)
+    prompt = _read_limited(run / "review.prompt.md", "review prompt", MAX_REVIEW_PROMPT_BYTES)
+    if "prompt_sha256" in stage and stage["prompt_sha256"] != _sha256_text(prompt):
+        raise WorkflowError("review prompt changed after the provider call")
+    expected = (
+        f"- Base commit: `{state['base_head']}`\n",
+        f"- Task sha256: `{task_sha}`\n",
+        f"- Approved plan sha256: `{plan_sha}`\n",
+        f"- Captured diff sha256: `{diff_sha}`\n",
+        f"## Task\n\n{task_text}\n## Approved plan (context, not proof)\n\n{plan_text}\n## Worker report",
+        f"----- BEGIN EXACT DIFF sha256={diff_sha} -----\n"
+        f"{diff_bytes.decode('utf-8', 'replace')}\n----- END EXACT DIFF -----",
+    )
+    if not all(part in prompt for part in expected):
+        raise WorkflowError("review prompt does not match the approved inputs and captured diff")
+    verdict = _review_verdict(report)
+    state["review"] = {
+        **saved,
+        "verdict": verdict,
+        "diff_sha256": diff_sha,
+        "base_head": state["base_head"],
+        "provider": "mock" if state["mode"] == "dry_run" else "codex",
+        "duration_seconds": stage.get("duration_seconds"),
+        "exit_code": stage["exit_code"],
+        "timed_out": False,
+    }
+    if state["mode"] == "dry_run":
+        state["review"]["model"] = "deterministic"
+    stage.pop("error", None)
+    stage["recovered_at"] = _utc_now()
+    _finish_stage(run, state, "review")
+    _event(run, f"review recovered offline verdict={verdict}")
     return state
 
 
@@ -1694,9 +1786,10 @@ def get_status(*, run_dir: str | Path) -> str:
     elif stage_status["worker"] != "complete":
         next_step = f"run: scripts/personal.sh implement --run-dir {run}{suffix}"
     elif stage_status["review"] == "failed":
-        next_step = (
-            "inspect the review failure and retry the review, or start a new run"
-        )
+        if _stage(state, "review").get("error") == VERDICT_ERROR:
+            next_step = f"inspect the report, then try: scripts/personal.sh recover-review --run-dir {run}"
+        else:
+            next_step = "inspect the review failure and retry the review, or start a new run"
     elif stage_status["review"] != "complete":
         next_step = f"run: scripts/personal.sh review --run-dir {run}{suffix}"
     elif isinstance(review, dict) and review.get("verdict") == "approved":
@@ -1907,6 +2000,9 @@ def _parser() -> argparse.ArgumentParser:
         help=f"reviewer timeout in seconds (default {DEFAULT_REVIEW_TIMEOUT})",
     )
 
+    recover = commands.add_parser("recover-review", help="recover a verdict parsing failure without inference")
+    recover.add_argument("--run-dir", required=True)
+
     status = commands.add_parser("status", help="show run state and artifacts")
     status.add_argument("--run-dir", required=True)
 
@@ -1959,10 +2055,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"Next: scripts/personal.sh review --run-dir "
                 f"{Path(state['run_dir'])}{suffix}"
             )
-        elif args.command == "review":
-            state = review_changes(
-                run_dir=args.run_dir, dry_run=args.dry_run, timeout=args.timeout
-            )
+        elif args.command in ("review", "recover-review"):
+            if args.command == "review":
+                state = review_changes(
+                    run_dir=args.run_dir, dry_run=args.dry_run, timeout=args.timeout
+                )
+            else:
+                state = recover_review(run_dir=args.run_dir)
             print(f"Review: {Path(state['run_dir']) / 'review.md'}")
             print(f"Verdict: {state['review']['verdict']}")
             print(
@@ -1996,6 +2095,3 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-
