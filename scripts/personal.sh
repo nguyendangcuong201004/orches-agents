@@ -14,10 +14,14 @@
 #   scripts/personal.sh recover-review --run-dir DIR
 #   scripts/personal.sh status --run-dir DIR
 #   scripts/personal.sh demo [--cleanup]
+#   scripts/personal.sh autonomous --repo PATH --task FILE --config JSON --run-dir DIR (--mock|--real)
+#   scripts/personal.sh autonomous-status --run-dir DIR
+#   scripts/personal.sh autonomous-resume --run-dir DIR
 #
-# Real model stages require an interactive terminal and an explicit typed
-# confirmation. Shell access for the Worker is denied unless both
-# --allow-worker-shell and the separate typed confirmation are provided.
+# Manual real model stages require an interactive terminal and explicit typed
+# confirmation. A separate autonomous invocation authorizes one scoped run.
+# Manual Worker shell access requires --allow-worker-shell and confirmation;
+# autonomous Worker shell access is always denied.
 #
 # Run artifacts default to ~/.local/state/orches-agents/personal-runs. Override
 # with ORCHES_PERSONAL_RUN_ROOT for a deliberate relocation.

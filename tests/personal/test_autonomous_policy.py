@@ -84,6 +84,10 @@ def test_changed_paths_must_be_exactly_authorized(fixture):
     {"argv": ["/bin/echo"], "timeout_seconds": 0},
     {"argv": ["/bin/echo"], "timeout_seconds": True},
     {"argv": ["/bin/echo"], "timeout_seconds": 5, "shell": True},
+    {"argv": ["/bin/bash", "-c", "true"], "timeout_seconds": 5},
+    {"argv": ["/usr/bin/env", "bash"], "timeout_seconds": 5},
+    {"argv": ["/usr/bin/npm", "install"], "timeout_seconds": 5},
+    {"argv": [sys.executable, "-m", "pip", "install", "package"], "timeout_seconds": 5},
 ])
 def test_invalid_commands_are_refused(fixture, command):
     *_, kwargs = fixture

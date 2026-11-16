@@ -1,8 +1,4 @@
-"""Fail-closed building blocks for a future trusted-local autonomous mode.
-
-This module does not start providers, approve manual plans, publish, or expose a
-CLI. It is deliberately not wired into the existing manual workflow.
-"""
+"""Trusted-local autonomous scope and validation policy."""
 
 from __future__ import annotations
 
@@ -60,6 +56,14 @@ def _command(command: Any) -> dict[str, Any]:
         raise PolicyError("validation argv must be a nonempty list of nonempty strings")
     if not Path(argv[0]).is_absolute():
         raise PolicyError("validation executable must be an absolute path")
+    name = Path(argv[0]).name.lower()
+    if name in {"sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "busybox", "env"}:
+        raise PolicyError("shells and command wrappers are not allowed as validation executables")
+    installers = {"pip", "pip3", "uv", "npm", "npx", "pnpm", "yarn", "poetry", "apt", "apt-get"}
+    operations = {"install", "add", "sync", "upgrade", "update", "ci"}
+    if ((name in installers or (name.startswith("python") and len(argv) > 2 and argv[1] == "-m" and argv[2] in installers))
+            and any(arg in operations for arg in argv[1:])):
+        raise PolicyError("dependency installation is not an authorized validation command")
     if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 3600:
         raise PolicyError("validation timeout must be an integer between 1 and 3600 seconds")
     return {"argv": list(argv), "timeout_seconds": timeout}
@@ -74,12 +78,15 @@ def authorize(
     run_dir: Path,
     allowed_paths: Sequence[str],
     validation_commands: Sequence[dict[str, Any]],
+    execution_mode: str = "autonomous-mock",
 ) -> dict[str, Any]:
     """Build an exact scope; the caller must obtain explicit run authorization.
 
     The resulting record is trusted-local state, not a cryptographic signature
     or a security boundary. This function does not authorize manual stages.
     """
+    if execution_mode not in ("autonomous-mock", "autonomous-real"):
+        raise PolicyError("invalid autonomous execution mode")
     info = personal._repo_info(repo)
     personal._require_clean(info)
     if info.head != base_head or info.branch != base_branch or base_branch == "(detached HEAD)":
@@ -101,6 +108,7 @@ def authorize(
     scope: dict[str, Any] = {
         "schema_version": 1,
         "policy": "trusted-local-autonomous-v1",
+        "execution_mode": execution_mode,
         "repo": str(info.root),
         "base_head": info.head,
         "base_branch": info.branch,
@@ -116,7 +124,7 @@ def authorize(
         "allowed_paths": sorted(paths),
         "validation_commands": commands,
         "worker_shell": False,
-        "publication": "feature-branch-pr-only",
+        "publication": "none",
         "merge": False,
     }
     return {"scope": scope, "sha256": scope_digest(scope)}
@@ -147,19 +155,7 @@ def check_paths(record: dict[str, Any], paths: Sequence[str]) -> None:
             raise PolicyError(f"changed path is not authorized: {path}")
 
 
-def run_validation(
-    record: dict[str, Any],
-    expected: dict[str, Any],
-    *,
-    worktree: Path,
-    command: dict[str, Any],
-) -> dict[str, Any]:
-    """Run one exact authorized command without shell expansion.
-
-    This is a trusted-local runner, not a sandbox. The configured executable and
-    repository can execute arbitrary code with the operator's OS privileges.
-    """
-    check_scope(record, expected)
+def check_worktree(record: dict[str, Any], worktree: Path) -> None:
     scope = record["scope"]
     candidate = Path(worktree)
     if candidate.is_symlink() or not candidate.is_dir() or str(candidate.resolve()) != scope["worktree"]:
@@ -179,6 +175,24 @@ def run_validation(
         or personal._worktree_head(candidate) != scope["base_head"]
     ):
         raise PolicyError("validation worktree revision or branch does not match authorization")
+
+
+def run_validation(
+    record: dict[str, Any],
+    expected: dict[str, Any],
+    *,
+    worktree: Path,
+    command: dict[str, Any],
+) -> dict[str, Any]:
+    """Run one exact authorized command without shell expansion.
+
+    This is a trusted-local runner, not a sandbox. The configured executable and
+    repository can execute arbitrary code with the operator's OS privileges.
+    """
+    check_scope(record, expected)
+    check_worktree(record, worktree)
+    scope = record["scope"]
+    candidate = Path(worktree)
     requested = _command(command)
     if requested not in scope["validation_commands"]:
         raise PolicyError("validation command is not authorized")
@@ -210,6 +224,13 @@ def run_validation(
             except ProcessLookupError:
                 pass
             process.wait()
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
         def excerpt(stream: Any) -> str:
             stream.seek(0)
             data = stream.read(100_001)

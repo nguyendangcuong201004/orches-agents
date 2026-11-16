@@ -634,6 +634,14 @@ def _run_provider(
             except ProcessLookupError:
                 pass
             stdout, stderr = process.communicate()
+    except BaseException:
+        # Do not leave a provider running after the controller is interrupted.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise
     duration = round(time.monotonic() - started, 3)
     _write_text(stdout_log, stdout or "")
     _write_text(stderr_log, stderr or "")
@@ -2008,13 +2016,56 @@ def _parser() -> argparse.ArgumentParser:
 
     demo = commands.add_parser("demo", help="run the deterministic mock end-to-end demo")
     demo.add_argument("--cleanup", action="store_true", help="remove the disposable demo tree")
+
+    autonomous = commands.add_parser(
+        "autonomous", help="authorize one trusted-local run through independent review"
+    )
+    autonomous.add_argument("--repo", required=True)
+    autonomous.add_argument("--task", required=True)
+    autonomous.add_argument("--config", required=True, help="JSON file with literal paths and allowed validation commands")
+    autonomous.add_argument("--run-dir", required=True, help="new run directory outside the repositories")
+    mode = autonomous.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--mock", action="store_true", help="use deterministic mock providers")
+    mode.add_argument("--real", action="store_true", help="authorize real pinned provider requests")
+    resume = commands.add_parser("autonomous-resume", help="resume an autonomous run at a completed stage boundary")
+    resume.add_argument("--run-dir", required=True)
+    autonomous_status = commands.add_parser("autonomous-status", help="inspect an autonomous run without executing it")
+    autonomous_status.add_argument("--run-dir", required=True)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        if args.command == "plan":
+        if args.command in ("autonomous", "autonomous-resume", "autonomous-status"):
+            from . import autonomous
+            run = Path(args.run_dir).expanduser().resolve()
+            def interrupt_on_term(signum: int, frame: Any) -> None:
+                raise KeyboardInterrupt
+            old_term = signal.signal(signal.SIGTERM, interrupt_on_term)
+            try:
+                if args.command == "autonomous-status":
+                    print(autonomous.status(run_dir=run), end="")
+                    return 0
+                if args.command == "autonomous":
+                    state = autonomous.start(
+                        repo=Path(args.repo), task_file=Path(args.task),
+                        config_file=Path(args.config), run_dir=Path(args.run_dir), mock=args.mock,
+                    )
+                else:
+                    state = autonomous.resume(run_dir=run)
+            except autonomous.p.WorkflowError as exc:
+                # ``python -m`` loads this module as __main__, while the separate
+                # autonomous module imports it by package name.
+                raise WorkflowError(str(exc)) from exc
+            finally:
+                signal.signal(signal.SIGTERM, old_term)
+            print(f"Autonomous run: {run}")
+            print(f"Mode: {state['mode']}")
+            print(f"Review verdict: {state['review']['verdict']}")
+            print(f"Diff sha256: {state['diff_sha256']}")
+            print("Stopped after review. No commit, push, merge, or pull request was performed.")
+        elif args.command == "plan":
             state = create_plan(
                 repo_path=args.repo,
                 task_path=args.task,
