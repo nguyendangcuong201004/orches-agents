@@ -30,6 +30,35 @@ reliability. MVP-03 itself makes no real provider request.
 
 The real-pilot commands below require the operator's explicit authorization.
 
+### Autonomous mode development status
+
+The autonomous PR workflow is **not implemented or available**. The existing
+`/orches` command and manual confirmations remain unchanged. In particular,
+there is no autonomous provider execution, repair loop, GitHub publisher, or
+real autonomous pilot command.
+
+`src/orches_controller/autonomous_policy.py` contains preliminary, isolated
+policy and trusted-local validation-runner building blocks. They are not
+connected to the controller or bridge and do not authorize or perform any
+workflow stage. The prospective scope binds a clean repository and base, task
+digest, run and worktree paths, branch, pinned models, literal allowed paths,
+and explicit validation argv/timeouts; it denies Worker shell and merge.
+The runner checks the intended worktree, branch, base, command and timeout.
+It does not provide OS isolation: authorized tests and their dependencies can
+run arbitrary code with the operator's authority, access the network, change
+files, and produce sensitive output. Its returned output must be handled as
+potentially sensitive. The policy record and its digest are trusted-local data,
+not a tamper-proof signature. Comparing a record with itself is not an
+independent authorization check; a future controller must preserve and verify
+the original authorization and protect its state transitions.
+
+These building blocks do not constitute a safe publishing gate. Before
+autonomous execution can be offered, the controller must implement and test
+explicit authorization, exact-diff binding, validation evidence, independent
+review and bounded repair, interruption handling, verified remote and branch
+selection, idempotent commit/push/PR creation, and status reporting. Never use
+these preliminary helpers as approval for a real run.
+
 ## Why this path is separate from CAO
 
 CAO 2.5.3 is the project's orchestration baseline, but its OpenCode provider is
