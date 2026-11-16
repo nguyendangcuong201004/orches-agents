@@ -223,6 +223,125 @@ class DemoAndStageTests(RepositoryFixture):
         self.assertIn("scripts/personal.sh approve", text)
 
 
+class VerdictTests(unittest.TestCase):
+    def test_markdown_and_plain_verdicts(self):
+        for verdict in ("approved", "changes_requested", "blocked"):
+            for template in (
+                "Final verdict: {}",
+                "**Final verdict:** {}",
+                "**Final verdict:** `{}`",
+                "**Final verdict**: {}",
+                "- **Final verdict:** `{}` — explanation.",
+            ):
+                with self.subTest(verdict=verdict, template=template):
+                    self.assertEqual(personal._review_verdict(template.format(verdict)), verdict)
+        self.assertEqual(
+            personal._review_verdict(
+                "**Final verdict:** `approved` — the inspected change meets the stated behavior and scope."
+            ),
+            "approved",
+        )
+
+    def test_unknown_or_conflicting_verdicts_are_rejected(self):
+        for report in (
+            "Final verdict: unknown",
+            "Final verdict: approved_extra",
+            "Final verdict: approved\nFinal verdict: unknown",
+            "Final verdict: approved\n**Final verdict:** `blocked`",
+            "No verdict here",
+        ):
+            with self.subTest(report=report):
+                with self.assertRaises(personal.WorkflowError):
+                    personal._review_verdict(report)
+        self.assertEqual(
+            personal._review_verdict("Final verdict: approved\nFinal verdict: approved"),
+            "approved",
+        )
+
+
+class ReviewRecoveryTests(RepositoryFixture):
+    def failed_review(self):
+        _, _, run, state = self.make_run()
+        personal._record_approval(run, state, state["plan"]["sha256"], method="test-fixture")
+        personal.implement_plan(run_dir=run, dry_run=True, timeout=30)
+        report = "**Final verdict:** `approved` — the inspected change meets the stated behavior and scope.\n"
+        with patch.object(personal, "_mock_review", return_value=report):
+            with patch.object(personal, "_review_verdict", side_effect=personal.WorkflowError(personal.VERDICT_ERROR)):
+                with self.assertRaises(personal.WorkflowError):
+                    personal.review_changes(run_dir=run, dry_run=True, timeout=30)
+        return run
+
+    def test_cli_recovers_without_provider_or_report_changes(self):
+        run = self.failed_review()
+        before = (run / "review.md").read_bytes()
+        output = StringIO()
+        with patch.object(personal, "_run_provider", side_effect=AssertionError("provider called")):
+            with redirect_stdout(output):
+                code = personal.main(["recover-review", "--run-dir", str(run)])
+        self.assertEqual(code, 0)
+        self.assertIn("Verdict: approved", output.getvalue())
+        self.assertEqual((run / "review.md").read_bytes(), before)
+        state = personal._load_state(run)
+        self.assertEqual(state["stages"]["review"]["status"], "complete")
+        self.assertNotIn("error", state["stages"]["review"])
+        self.assertEqual(state["review"]["diff_sha256"], state["diff"]["sha256"])
+        self.assertTrue((run / "worktree").is_dir())
+
+    def test_legacy_real_review_metadata_recovers_offline(self):
+        run = self.failed_review()
+        state = personal._load_state(run)
+        state["mode"] = "real"
+        state["stages"]["review"].pop("prompt_sha256")
+        state["stages"]["review"]["command"] = ["codex", "exec"]
+        personal._save_state(run, state)
+        approval_path = run / "plan.approval.json"
+        approval = json.loads(approval_path.read_text(encoding="utf-8"))
+        approval["mode"] = "real"
+        approval_path.write_text(json.dumps(approval), encoding="utf-8")
+        with patch.object(personal, "_run_provider", side_effect=AssertionError("provider called")):
+            result = personal.recover_review(run_dir=run)
+        self.assertEqual(result["review"]["provider"], "codex")
+        self.assertEqual(result["review"]["verdict"], "approved")
+
+    def test_rejects_changed_evidence_and_provider_failures(self):
+        run = self.failed_review()
+        state_path = run / "run.json"
+        original_state = state_path.read_bytes()
+        files = {
+            "review.md": b"\nchanged\n",
+            "plan.md": b"\nchanged\n",
+            "plan.approval.json": b"\nchanged\n",
+            "changes.patch": b"\nchanged\n",
+            "task.md": b"\nchanged\n",
+            "review.prompt.md": b"\nchanged\n",
+            "worktree/README.md": b"\nchanged\n",
+        }
+        for name, addition in files.items():
+            path = run / name
+            before = path.read_bytes()
+            with self.subTest(changed=name):
+                if name == "review.prompt.md":
+                    path.write_bytes(before.replace(b"## Approved plan", b"## Changed plan"))
+                else:
+                    path.write_bytes(before + addition)
+                with self.assertRaises(personal.WorkflowError):
+                    personal.recover_review(run_dir=run)
+                self.assertEqual(state_path.read_bytes(), original_state)
+                path.write_bytes(before)
+        for key, value in (("exit_code", 1), ("timed_out", True), ("exit_code", None),
+                           ("error", "unrelated error"), ("status", "complete"),
+                           ("prompt_sha256", "0" * 64)):
+            with self.subTest(key=key, value=value):
+                state = json.loads(original_state)
+                state["stages"]["review"][key] = value
+                state_path.write_text(json.dumps(state), encoding="utf-8")
+                before = state_path.read_bytes()
+                with self.assertRaises(personal.WorkflowError):
+                    personal.recover_review(run_dir=run)
+                self.assertEqual(state_path.read_bytes(), before)
+        state_path.write_bytes(original_state)
+
+
 class SafetyTests(RepositoryFixture):
     def test_provider_environment_does_not_forward_secret_variables(self):
         injected = {

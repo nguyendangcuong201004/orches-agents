@@ -22,8 +22,7 @@ Implemented and verified with deterministic mock providers on 2026-11-15:
   `opencode --standalone debug agents` without a model turn;
 - the installed Codex security layers were inspected, not launched.
 
-The real-pilot commands below are the next step and require the operator's
-explicit authorization.
+The real-pilot commands below require the operator's explicit authorization.
 
 ## Why this path is separate from CAO
 
@@ -76,6 +75,7 @@ scripts/personal.sh plan --repo PATH --task FILE [--run-dir DIR] [--dry-run]
 scripts/personal.sh approve --run-dir DIR
 scripts/personal.sh implement --run-dir DIR [--dry-run] [--allow-worker-shell]
 scripts/personal.sh review --run-dir DIR [--dry-run]
+scripts/personal.sh recover-review --run-dir DIR
 scripts/personal.sh status --run-dir DIR
 scripts/personal.sh demo [--cleanup]
 ```
@@ -119,7 +119,9 @@ Each run keeps all artifacts in one owner-only directory (mode `0700`; files
 
 The controller never deletes the worktree. On failure, inspect it before
 deciding what to do. Starting a new run is the supported way to retry; a run
-with a failed implementation stage cannot be restarted in place.
+with a failed implementation stage cannot be restarted in place. A review that
+failed only during verdict parsing may instead be recovered offline as described
+below.
 
 ## Approval gates
 
@@ -240,6 +242,30 @@ and report digest. It does not fix findings, merge, or reinterpret a verdict as
 permission to merge. The human operator makes the separate commit, push, and
 pull-request decision.
 
+### Offline recovery after verdict parsing failure
+
+If the provider exited successfully but the controller failed to parse its
+saved verdict, inspect `review.md`, then run:
+
+```bash
+scripts/personal.sh recover-review --run-dir DIR
+```
+
+This command makes **no provider request** and does not rewrite `review.md` or
+the worktree. It verifies the recorded parsing failure, zero exit status and
+absence of timeout, report digest and size, approved plan and task, base commit,
+saved diff, and current worktree. It also checks that the saved review prompt
+contains the matching task, plan, base, and exact diff. New review attempts save
+a prompt digest before the provider call; recovery verifies it when present.
+Older runs, including the first pilot, have no saved prompt digest, so the
+remaining prompt content cannot be independently authenticated. The run state
+and saved evidence are trusted-local records, not tamper-proof attestations.
+
+Recovery rejects unknown or conflicting verdicts and changed evidence. On
+success it records the verdict and marks the review complete in `run.json`, and
+appends an event; it does not authorize a merge. Other failures, including
+provider failures or timeouts, are not eligible.
+
 ## Deterministic demo
 
 ```bash
@@ -354,6 +380,6 @@ git diff --check
 scripts/personal.sh demo --cleanup
 ```
 
-The full suite passed with `291 passed, 2 skipped`; the focused personal-workflow
-suite passed with `24 passed`. The demo and focused checks are deterministic and
+The full suite passed with `296 passed, 2 skipped`; the focused personal-workflow
+suite passed with `29 passed`. The demo and focused checks are deterministic and
 make no provider request.
