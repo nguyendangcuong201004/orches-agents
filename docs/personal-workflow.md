@@ -34,9 +34,9 @@ The real-pilot commands below require the operator's explicit authorization.
 ### Autonomous mode development status
 
 The separate `autonomous` CLI mode runs Planner → Worker → validation →
-Reviewer. By default it **stops after review**; a new run can explicitly
-authorize feature-branch commit, push and PR creation. It never merges or
-repairs review findings. `/orches` and the manual mode remain unchanged.
+Reviewer. The direct CLI defaults to **stopping after review**; a new run can
+explicitly authorize feature-branch commit, push and PR creation. It never merges
+or repairs review findings. `/orches` uses a project policy; manual mode remains.
 The deterministic mock pipeline and real adapter command construction are tested
 without real provider requests. Autonomous real-provider behavior has not been
 validated in an end-to-end pilot. Real GitHub publishing has not been exercised.
@@ -223,44 +223,93 @@ python3 scripts/install-opencode-command.py
 
 This creates `$XDG_CONFIG_HOME/opencode/commands/orches.md` (default
 `~/.config/opencode/commands/orches.md`). It refuses to overwrite an existing
-command. It references this checkout by absolute path, so reinstall after moving
-the checkout (remove or move the old command yourself first). Project commands
-with the same name override global commands. OpenCode reloads command files;
-use `/reload` if necessary. No setup is performed automatically.
+command. To explicitly upgrade a recognized, unmodified previous integration
+or update its checkout path:
 
-Open OpenCode in a **different, clean Git repository**, then enter:
-
-```text
-/orches Add a login feature with tests
+```bash
+python3 scripts/install-opencode-command.py --upgrade
 ```
 
-The assistant creates an external request directory and uses the file-writing
-tool to save the task; the task is never placed in a command-template shell
-block or passed as shell syntax. Choose a mock or real Planner when asked.
-For a mock, the assistant can run planning immediately. For a real plan, copy
-the displayed bridge command into a separate interactive terminal and type
-`run-planner`. Come back and ask `/orches inspect <run-directory>`; the plan,
-paths, and terminal commands are displayed. The assistant is model-driven:
-verify the task and commands it presents before proceeding.
+It refuses modified, unrelated, missing, or symlinked commands. Project commands
+with the same name override global commands. OpenCode reloads command files;
+use `/reload` if necessary.
 
-Read the exact plan, run the printed `approve` command in your terminal, and
-type `approve-plan`. An OpenCode question or tool permission is **not** recorded
-as approval, including for mock runs. Ask `/orches inspect <run-directory>`
-again. The printed `implement` command starts the Worker after the existing
-`run-worker` terminal confirmation for real runs; for mocks, ask the assistant
-to execute the mock implementation. Inspect the saved diff. The printed
-`review` command starts the independent Codex Reviewer after `run-reviewer` for
-real runs; for mocks, ask the assistant to execute the mock review. Resume with
-`/orches inspect <run-directory>` to see the plan, diff, review, findings,
-verdict, paths and next steps without repeating any model stage.
+#### OpenCode setup
 
-The bridge refuses duplicate planning, implementation, approval, and review
-attempts and serializes its own stage commands. If a review fails, inspect it
-and use the existing `recover-review` or deliberate retry via `personal.sh`;
-the bridge never silently retries it. This bridge lock does not coordinate
-independent direct `personal.sh` invocations: do not run both concurrently.
-The ordinary controller remains authoritative for modes, state, artifacts,
-models, approval, and worktrees.
+The operator must create a trusted project-specific configuration **outside**
+the target repository. From a clean, different target repository, run
+`/path/to/orches-agents/scripts/orches-opencode.sh init` to print the exact
+`Trusted project configuration` path. This also creates an unused request
+directory; it does not run a model. Create the printed parent directory with
+mode `0700` and the JSON file with mode `0600`, owned by the operator:
+
+```json
+{
+  "repo": "/absolute/canonical/path/to/target",
+  "publish": true,
+  "github_repo": "OWNER/REPOSITORY",
+  "remote": "origin",
+  "allowed_paths": ["README.md", "orches_mock_change.md"],
+  "validation_commands": [
+    {"argv": ["/usr/bin/true"], "timeout_seconds": 5}
+  ]
+}
+```
+
+Replace every example with the operator's intended exact values. The path is
+keyed to the canonical repository path and defaults under
+`~/.local/state/orches-agents/autonomous-projects/`; it follows the parent of
+`ORCHES_PERSONAL_RUN_ROOT` when that variable is deliberately set. The
+directory and file must be owner-only; neither may be a symlink. The bridge
+does not create or change the policy. Remote fetch and push URLs must both
+exactly match the configured GitHub repository; see the direct CLI's publication
+constraints above. `publish` must explicitly be `true`, including in mock mode.
+The sample validation command is only a demonstration, not a meaningful test.
+List literal paths and trusted exact commands; the model cannot add to them.
+The same trusted-local caveats about test executables and permissions apply.
+
+In OpenCode, in that clean target repository:
+
+```text
+/orches Implement JWT authentication with tests
+/orches mock Demonstrate the mock fixture
+/orches inspect /absolute/path/to/request/run
+/orches manual Debug this feature
+```
+
+The first command authorizes **real** model calls and publication for one
+bounded run; no intermediate stage confirmations are requested. The operator
+alone reviews and merges. `mock` uses deterministic provider fixtures and fake
+GitHub, but still makes a local commit and runs configured validation commands.
+Mock requires the two fixture paths shown above. `manual` retains the earlier
+plan, terminal approval, implement, and review gates, including for mock approval.
+Task text is written through OpenCode's file tool, not shell interpolation.
+The assistant is model-driven; verify the displayed task, mode and paths.
+
+The command uses OpenCode v2's background shell tool and completion
+notification, rather than relying on an indefinitely running foreground tool.
+There is no daemon: one bounded controller process runs the pipeline and writes
+`autonomous.json`, `events.log` and stage artifacts. Its background lifecycle,
+notifications, permissions, and final presentation depend on the OpenCode
+session and have not been verified with a real model turn. If the session ends
+or notification is lost, use `/orches inspect <run-directory>` in a new session.
+Inspection never resumes the run. For a deliberate safe-boundary continuation,
+run the printed `resume` command after inspecting artifacts; interrupted or
+failed provider stages and uncertain publishing actions are not replayed.
+If the OpenCode client cannot reliably run a background call, the smallest
+supported fallback is the printed autonomous bridge command in a separate
+terminal, followed by `/orches inspect`. No manual approval token is created.
+Provider-free tests verify the bridge and fake publisher, not the end-to-end
+behavior of OpenCode's model-driven interface or a real provider or GitHub.
+In an isolated provider-free check of the installed OpenCode v2.3.0 CLI,
+`opencode --standalone api get /api/command` returned built-in commands but did
+not list the installed global Markdown `/orches` command. This does not prove
+whether every TUI configuration is affected, but discovery and one-chat
+operation are **not verified** on this version. If `/orches` is absent, use the
+terminal fallback above: run `init`, write the task to the printed file, run
+the printed `autonomous` or `autonomous ... --mock` command, then use the
+printed `inspect` bridge command directly. Do not assume upgrading the command
+file fixes the OpenCode registry.
 
 The outer OpenCode assistant can consume its own model requests, potentially
 billable, in addition to Planner, Worker, and Reviewer requests. The Worker uses
@@ -268,14 +317,14 @@ a separate standalone OpenCode process with its own configuration and project
 config disabled; it does not intentionally invoke this command. Machine-wide
 configuration and repository instructions remain outside that guarantee, as
 described below. Worker shell is denied by default. No fallback model is used;
-the human alone decides whether to commit, push, open a PR, or merge.
+autonomous mode publishes only with authorization, and the human alone merges.
 Large artifacts may be truncated by OpenCode's tool-output limits; inspect the
 saved files directly before approval or a Git decision.
 
-For provider-free testing use a disposable target and choose mock mode. The
-mock creates deterministic fixture changes, not a real implementation.
-The bridge itself does not bypass the existing interactive gates or permit
-enabling Worker shell; the separately documented CLI retains that opt-in.
+For provider-free testing use a disposable target and mock mode. The mock
+creates deterministic fixture changes, not a real implementation. Manual
+bridge stages retain their interactive gates; the manual CLI retains its
+Worker shell opt-in.
 
 All commands run through the project wrapper so the source tree is on
 `PYTHONPATH`:
@@ -449,8 +498,8 @@ verdict of `approved`, `changes_requested`, or `blocked`.
 
 The controller checks that a valid verdict is present and records the verdict
 and report digest. It does not fix findings, merge, or reinterpret a verdict as
-permission to merge. The human operator makes the separate commit, push, and
-pull-request decision.
+permission to merge. In manual mode the human makes the separate commit, push,
+and pull-request decision; autonomous publication requires explicit authorization.
 
 ### Offline recovery after verdict parsing failure
 

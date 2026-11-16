@@ -41,14 +41,16 @@ def _save(run: Path, state: dict[str, Any]) -> None:
     p._write_json(run / "autonomous.json", state)
 
 
-def start(*, repo: Path, task_file: Path, config_file: Path, run_dir: Path, mock: bool,
+def start(*, repo: Path, task_file: Path, config_file: Path | None, run_dir: Path, mock: bool,
           publish: bool = False, github_repo: str | None = None,
-          remote: str | None = None) -> dict[str, Any]:
+          remote: str | None = None, config_data: dict[str, Any] | None = None) -> dict[str, Any]:
     """Deliberate invocation authorizes exactly one saved scope; never a manual approval."""
     info = p._repo_info(repo)
     p._require_clean(info)
     task = p._validated_task(p._read_limited(task_file, "task", p.MAX_TASK_BYTES))
-    config = _load_json(config_file, "autonomous config")
+    if (config_file is None) == (config_data is None):
+        raise p.WorkflowError("provide exactly one autonomous configuration")
+    config = config_data if config_data is not None else _load_json(config_file, "autonomous config")
     if not isinstance(config, dict) or set(config) != {"allowed_paths", "validation_commands"}:
         raise p.WorkflowError("config requires only allowed_paths and validation_commands")
     if not isinstance(config["allowed_paths"], list) or not isinstance(config["validation_commands"], list):
@@ -319,6 +321,21 @@ def _review(run: Path, state: dict[str, Any], record: dict[str, Any]) -> None:
                        "prompt_sha256": p._sha256_text(prompt), "validation_sha256": state["validation_sha256"]}
 
 
+def _publish(run: Path, state: dict[str, Any]) -> dict[str, Any]:
+    from . import github_publisher
+    try:
+        result = github_publisher.publish(run, state)
+    except Exception as exc:
+        state["publication_error"] = p._truncate(str(exc), 1000)
+        _save(run, state)
+        p._event(run, "autonomous publication failed; inspect before resuming")
+        raise
+    if "publication_error" in result:
+        del result["publication_error"]
+        _save(run, result)
+    return result
+
+
 def resume(*, run_dir: Path) -> dict[str, Any]:
     """Resume at a completed stage boundary; never repeat an uncertain attempt."""
     run = run_dir.expanduser().resolve()
@@ -329,8 +346,7 @@ def resume(*, run_dir: Path) -> dict[str, Any]:
         if not isinstance(state, dict) or not isinstance(state.get("stages"), dict):
             raise p.WorkflowError("invalid autonomous run state")
         if "publication" in state:
-            from . import github_publisher
-            return github_publisher.publish(run, state)
+            return _publish(run, state)
         seen_pending = False
         for name in STAGES:
             status = state["stages"].get(name, {}).get("status")
@@ -390,8 +406,7 @@ def resume(*, run_dir: Path) -> dict[str, Any]:
                 p._event(run, f"autonomous {name} failed")
                 raise
         if state["authorization"]["scope"]["publication"] == "feature-branch-pr-only":
-            from . import github_publisher
-            return github_publisher.publish(run, state)
+            return _publish(run, state)
         return state
 
 
@@ -417,6 +432,8 @@ def status(*, run_dir: Path) -> str:
     if isinstance(state.get("review"), dict):
         lines.append(f"Review verdict: {state['review'].get('verdict', 'unknown')}")
     publication = state.get("publication")
+    if state.get("publication_error"):
+        lines.append(f"Publication failure: {state['publication_error']}")
     if isinstance(publication, dict):
         lines.append(f"Publication: {publication.get('status', 'pending')}")
         if publication.get("commit_sha"):
