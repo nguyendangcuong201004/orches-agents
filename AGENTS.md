@@ -104,8 +104,11 @@ operator and requires a typed confirmation before every real model stage.
 
 - Use `scripts/personal.sh demo` and the focused tests for deterministic
   verification. They use mock providers and make no model request.
-- Do not run real `plan`, `approve`, `implement`, or `review` stages without
-  explicit operator authorization and an interactive terminal.
+- Do not run real manual `plan`, `approve`, `implement`, or `review` stages
+  without explicit operator authorization and an interactive terminal. The
+  separate `autonomous` mode is authorized by its deliberate scoped invocation;
+  do not run it with real providers during implementation or verification without
+  explicit operator authorization.
 - Do not use it against `orches-agents` itself; the controller refuses that
   repository.
 - Worker shell access is denied by default. `--allow-worker-shell` is not a
@@ -113,6 +116,9 @@ operator and requires a typed confirmation before every real model stage.
   as a convenience.
 - The controller must not commit, push, merge, or create a pull request. It
   preserves the worktree for human inspection and stops.
+- Autonomous mode stops after independent review, does not use manual approval
+  tokens, and uses only explicitly configured trusted-local validation commands.
+  Test execution is not a security sandbox. See `docs/personal-workflow.md`.
 - Run artifacts default to `~/.local/state/orches-agents/personal-runs` and must
   stay outside the target and controller repositories.
 - The pinned routing is `gpt-6.1-terra`/`xhigh` for Planner and Reviewer and

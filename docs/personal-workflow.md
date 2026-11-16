@@ -4,7 +4,8 @@ This document describes the personal workflow that runs alongside the CAO
 project. It is a **trusted-local convenience workflow**, not a security
 sandbox, not a CAO session, and not a replacement for the offline admission
 controller. It invokes the installed Codex and OpenCode CLIs directly for one
-operator, after an explicit confirmation before every real model stage.
+operator. The original manual mode requires an explicit confirmation before
+every real model stage; a separate autonomous mode uses one scoped invocation.
 
 The implementation is `src/orches_controller/personal.py`, with the
 `scripts/personal.sh` wrapper. It uses only the Python standard library.
@@ -30,6 +31,88 @@ reliability. MVP-03 itself makes no real provider request.
 
 The real-pilot commands below require the operator's explicit authorization.
 
+### Autonomous mode development status
+
+The separate `autonomous` CLI mode runs Planner → Worker → validation →
+Reviewer, then **stops after review**. It does not commit, push, create a PR,
+merge, or repair review findings. `/orches` and the manual mode remain unchanged.
+The deterministic mock pipeline and real adapter command construction are tested
+without real provider requests. Autonomous real-provider behavior has not been
+validated in an end-to-end pilot.
+
+The deliberate `autonomous` invocation authorizes one exact task, repository,
+base, literal file list, validation commands, worktree, branch and pinned
+models. It does not create or impersonate a manual approval. The Planner must
+return a bounded structured plan, acceptance criteria and indexes of configured
+tests; a blocked, malformed or out-of-scope plan stops the run. Semantic
+alignment with the original task still depends on the Planner and Reviewer;
+this is not a formal proof that generated work satisfies the task.
+
+Configure literal paths and exact validation argument vectors in a JSON file
+outside the target repository, for example:
+
+```json
+{
+  "allowed_paths": ["README.md", "orches_mock_change.md"],
+  "validation_commands": [
+    {"argv": ["/usr/bin/python3", "-m", "pytest", "-q"], "timeout_seconds": 120}
+  ]
+}
+```
+
+Then, for a deterministic provider-free run against a **different, clean Git
+repository**, use:
+
+```bash
+scripts/personal.sh autonomous --repo /path/to/target --task /path/to/task.md \
+  --config /path/to/autonomous.json --run-dir /path/to/new-run --mock
+scripts/personal.sh autonomous-status --run-dir /path/to/new-run
+scripts/personal.sh autonomous-resume --run-dir /path/to/new-run
+```
+
+The mock Worker creates `orches_mock_change.md` and, if present, modifies
+`README.md`; both paths must be authorized. **Mock mode still runs the configured
+validation commands for real.** Choose trusted commands appropriate to the
+target, or use `{"argv": ["/usr/bin/true"], "timeout_seconds": 5}` for a
+no-test demonstration. An absolute executable is required. Explicit shell
+executables and recognized dependency-install commands are rejected; this is
+not a comprehensive filter on what a test program can do. Tests, scripts and
+their dependencies can execute arbitrary code, access the network, modify files,
+and produce sensitive output with the operator's OS authority. The runner is
+not a sandbox; configure commands only for trusted projects and do not use
+commands that print secrets. Validation output is saved and sent to the Reviewer.
+
+`--real` instead of `--mock` is a deliberate authorization for the pinned
+Codex/OpenCode stages and may incur usage; no intermediate confirmation is
+requested. Worker shell stays denied. The inherited-configuration limitations
+below apply. No fallback is configured. The test suite does not invoke `--real`
+providers.
+
+The new run directory contains `authorization.json`, `autonomous.json`,
+`task.md`, `plan.prompt.md`, `plan.json`, `worker.report.md`, `changes.patch`,
+`validation.json`, `review.prompt.md`, `review.md`, and `events.log`. Real
+provider logs and Worker configuration are also retained. Validation exit
+statuses and output are bound to the reviewed diff; failure, timeout, changed
+diff or unauthorized path stops before review. The review prompt contains the
+exact task, plan, acceptance criteria, diff and validation evidence. Mock review
+is a fixture and does not assess code quality.
+
+The controller serializes its own autonomous run with a lock. Resume skips
+completed stages, rechecks their evidence, and proceeds only at a clean stage
+boundary. An interrupted or failed in-flight stage is **not retried** because
+its external effects may be unknown; inspect the preserved artifacts and start
+a new run after an explicit decision. Normal terminal interruption and SIGTERM
+terminate an active provider or validation process group, but an abrupt
+unhandleable termination (such as SIGKILL) can leave child processes running;
+inspect and stop them manually before deciding what to do. No automatic
+destructive cleanup occurs.
+The local scope copies and hashes detect accidental or one-sided edits but are
+not tamper-proof attestations against a user or process that can alter both.
+Concurrent direct Git operations or unrelated tools are not covered by the
+controller lock. The review verdict is not authorization to merge.
+Git-ignored files are not part of the captured diff and are not checked against
+the authorized path list.
+
 ## Why this path is separate from CAO
 
 CAO 2.5.3 is the project's orchestration baseline, but its OpenCode provider is
@@ -46,7 +129,8 @@ The constraints are narrower than CAO's target-state design:
 - one Planner, one Worker, and one Reviewer stage per run;
 - the controller records artifacts and stops; it never commits, pushes, merges,
   or opens a pull request;
-- every real model stage requires an interactive typed confirmation.
+- in manual mode, every real model stage requires an interactive typed
+  confirmation; autonomous mode uses the scoped invocation described above.
 
 ## Pinned routing
 
